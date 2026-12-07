@@ -389,10 +389,18 @@ const CRITERIA=[
 {k:"impact",n:"8. Overall Impact",m:5,d:"Memorability, audience appeal, overall impression, and ability to capture the celebratory fiesta spirit."}];
 
 const KEY="mhc_xmas_2026_v1";
+const RESET_FLAG_KEY="mhc_xmas_2026_pending_reset";
 const uid=()=>Math.random().toString(36).slice(2,9);
 const fresh=()=>({groups:[1,2,3,4,5].map(i=>({id:"g"+i,name:"Group "+i,late:false,verified:false})),
-  judges:[1,2,3,4,5].map(i=>({id:"j"+i,name:"Judge "+i})),evals:{}});
+  judges:[1,2,3,4,5].map(i=>({id:"j"+i,name:"Judge "+i})),evals:{},resetAt:0});
 let S;try{S=JSON.parse(localStorage.getItem(KEY))||fresh()}catch(e){S=fresh()}
+if(!S||typeof S!=="object")S=fresh();
+S.resetAt=Number(S.resetAt)||0;
+if(!Array.isArray(S.groups))S.groups=fresh().groups;
+if(!Array.isArray(S.judges))S.judges=fresh().judges;
+if(!S.evals||typeof S.evals!=="object")S.evals={};
+const isPendingReset=()=>{try{return localStorage.getItem(RESET_FLAG_KEY)==="1"}catch(e){return false}};
+const setPendingReset=v=>{try{if(v)localStorage.setItem(RESET_FLAG_KEY,"1");else localStorage.removeItem(RESET_FLAG_KEY)}catch(e){}};
 let page="score",judge=S.judges[0]?.id||"";
 const $=s=>document.querySelector(s);
 let syncTimer=null, isSyncing=false;
@@ -564,14 +572,82 @@ function saveJudges(){
   const old=S.judges;
   S.judges=names.map((n,i)=>({id:old[i]?.id||"j"+uid(),name:n}));
   if(!S.judges.some(j=>j.id===judge))judge=S.judges[0]?.id||"";
-  save();rHR();toast("Judges saved");
+  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+  clearTimeout(syncTimer);
+  pushSync({replaceJudges:true});
+  rHR();toast("Judges saved");
+}
+async function sendServerReset(stateObj){
+  try{
+    setSyncStatus("syncing","Resetting server...");
+    const res=await fetch("/api/reset",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({...stateObj,forceReplace:true,resetAt:Number(stateObj.resetAt)||Date.now()})
+    });
+    if(res.ok){
+      const json=await res.json();
+      if(json&&json.data){
+        S={...fresh(),...json.data,resetAt:Number(json.data.resetAt)||Number(stateObj.resetAt)||Date.now()};
+        if(!S.judges.some(j=>j.id===judge))judge=S.judges[0]?.id||"";
+        try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+      }
+      setPendingReset(false);
+      setSyncStatus("synced","Live Synced");
+      return true;
+    }
+  }catch(e){}
+  setSyncStatus("synced","Reset Pending Sync");
+  return false;
+}
+function applyServerReset(serverData){
+  S={
+    ...fresh(),
+    ...serverData,
+    evals:serverData.evals&&typeof serverData.evals==="object"?serverData.evals:{},
+    resetAt:Number(serverData.resetAt)||0
+  };
+  if(!S.judges.some(j=>j.id===judge))judge=S.judges[0]?.id||"";
+  setPendingReset(false);
+  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+  render();
 }
 function restore(file){
   if(!file)return;const r=new FileReader();
-  r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.groups||!d.judges||!d.evals)throw 0;S=d;judge=S.judges[0]?.id||"";save();rHR();toast("Backup restored")}catch(e){toast("Invalid backup file")}};
+  r.onload=async()=>{try{
+    const d=JSON.parse(r.result);
+    if(!d.groups||!d.judges||!d.evals)throw 0;
+    const nextResetAt=Math.max(Date.now(),(Number(S.resetAt)||0)+1);
+    d.resetAt=nextResetAt;
+    clearTimeout(syncTimer);
+    S=d;judge=S.judges[0]?.id||"";
+    setPendingReset(true);
+    try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+    render();
+    const ok=await sendServerReset(S);
+    if(ok){render();toast("Backup restored across all devices");}
+    else{toast("Restored locally — syncing to server...");}
+  }catch(e){toast("Invalid backup file")}};
   r.readAsText(file);
 }
-function resetAll(){if(confirm("Delete ALL groups, judges and scores?")){S=fresh();judge=S.judges[0].id;save();render()}}
+async function resetAll(){
+  if(!confirm("Delete ALL groups, judges, and scores across ALL devices? This cannot be undone."))return;
+  clearTimeout(syncTimer);
+  const nextResetAt=Math.max(Date.now(),(Number(S.resetAt)||0)+1);
+  S=fresh();
+  S.resetAt=nextResetAt;
+  judge=S.judges[0]?.id||"";
+  setPendingReset(true);
+  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+  render();
+  const ok=await sendServerReset(S);
+  if(ok){
+    render();
+    toast("All data reset across all devices");
+  }else{
+    toast("Cleared locally — retrying server reset...");
+  }
+}
 
 // Server Synchronization
 function setSyncStatus(status, text){
@@ -594,38 +670,65 @@ function triggerServerSync(){
   syncTimer=setTimeout(pushSync, 400);
 }
 
-async function pushSync(){
+async function pushSync(extra){
+  if(isSyncing) return;
+  isSyncing=true;
   try{
     setSyncStatus("syncing","Saving to server...");
+    const payload=extra&&typeof extra==="object"?{...S,...extra}:S;
     const res = await fetch("/api/sync", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(S)
+      body: JSON.stringify(payload)
     });
     if(res.ok){
+      const json = await res.json();
+      if(json && json.data && (Number(json.data.resetAt)||0) > (Number(S.resetAt)||0)){
+        applyServerReset(json.data);
+        toast("Scores were reset by organizer");
+      }
       setSyncStatus("synced","Live Synced");
     } else {
       setSyncStatus("synced","Saved Locally");
     }
   } catch(e){
     setSyncStatus("synced","Saved Locally (Offline)");
+  } finally {
+    isSyncing=false;
   }
 }
 
 async function pullServerData(){
   if(isSyncing) return;
+  const startResetAt = Number(S.resetAt) || 0;
   try{
-    const res = await fetch("/api/data");
+    const res = await fetch("/api/data", { cache: "no-store" });
     if(res.ok){
       const serverData = await res.json();
-      if(serverData && serverData.evals){
+      if((Number(S.resetAt) || 0) > startResetAt) return;
+      if(serverData){
+        const srvResetAt = Number(serverData.resetAt) || 0;
+        const localResetAt = Number(S.resetAt) || 0;
+        if(srvResetAt > localResetAt){
+          applyServerReset(serverData);
+          toast("Scores were reset by organizer");
+          return;
+        }
+        if(localResetAt > srvResetAt && isPendingReset()){
+          await sendServerReset(S);
+          return;
+        }
         let changed = false;
-        for(const [k, ev] of Object.entries(serverData.evals)){
-          if(!S.evals[k] || JSON.stringify(S.evals[k]) !== JSON.stringify(ev)){
-            const [gId, jId] = k.split(":");
-            if(page !== "score" || jId !== judge){
-              S.evals[k] = ev;
-              changed = true;
+        let scoreChanged = false;
+        if(serverData.evals){
+          for(const [k, ev] of Object.entries(serverData.evals)){
+            if(!S.evals[k] || JSON.stringify(S.evals[k]) !== JSON.stringify(ev)){
+              const [gId, jId] = k.split(":");
+              if(page !== "score" || jId !== judge){
+                S.evals[k] = ev;
+                changed = true;
+                scoreChanged = true;
+              }
             }
           }
         }
@@ -635,10 +738,19 @@ async function pullServerData(){
             changed = true;
           }
         }
+        if(serverData.judges && JSON.stringify(serverData.judges) !== JSON.stringify(S.judges)){
+          if(page !== "hr"){
+            S.judges = serverData.judges;
+            if(!S.judges.some(j=>j.id===judge)) judge=S.judges[0]?.id||"";
+            changed = true;
+          }
+        }
         if(changed){
-          localStorage.setItem(KEY, JSON.stringify(S));
+          try{localStorage.setItem(KEY, JSON.stringify(S))}catch(e){}
           if(page === "results"){
             rResults();
+          } else if(page === "score" && scoreChanged){
+            rScore();
           }
         }
       }
