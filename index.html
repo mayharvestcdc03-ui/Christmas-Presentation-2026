@@ -481,8 +481,7 @@ function rScore(){
   <tr><td><b>Status</b></td>${G.map(g=>{
     const s=states[g.id];
     if(s.locked){
-      const editedNote=s.orig.editedAt?`<small class="mu">Edited ${new Date(s.orig.editedAt).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}</small>`:"";
-      return `<td class="${s.tdCls}"><span class="tag sub" id="st-${g.id}" onclick="secretUnlockTap('${g.id}')">Submitted</span>${editedNote}</td>`;
+      return `<td class="${s.tdCls}"><span class="tag sub" id="st-${g.id}" onclick="secretUnlockTap('${g.id}')">Submitted</span></td>`;
     }
     if(s.editing){
       return `<td class="${s.tdCls}"><span class="tag edit" id="st-${g.id}">Editing</span><div class="row" style="justify-content:center"><button class="p" onclick="submitEv('${g.id}')">Save &amp; Update</button><button class="s" onclick="cancelEditEv('${g.id}')">Cancel</button></div></td>`;
@@ -575,18 +574,16 @@ function setF(gid,k,v){
 function submitEv(gid){
   const k=gid+":"+judge, src=activeEv(gid,judge), orig=ev(gid,judge), g=S.groups.find(x=>x.id===gid);
   if(CRITERIA.some(c=>src.scores[c.k]===undefined||src.scores[c.k]==="")){toast("Please fill in all 8 criteria first");return}
-  const wasSubmitted=!!orig.submitted;
   const nowTs=Math.max(Date.now(),(Number(orig.updatedAt)||0)+1);
   const nextEv={...src,scores:{...(src.scores||{})},submitted:true,updatedAt:nowTs};
-  if(wasSubmitted)nextEv.editedAt=nowTs;
-  else if(orig.editedAt)nextEv.editedAt=orig.editedAt;
+  delete nextEv.editedAt;
   S.evals[k]=nextEv;
   delete editDrafts[k];
   try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
   clearTimeout(syncTimer);
   pushSync();
   rScore();
-  toast((wasSubmitted?"Updated score: ":"Submitted: ")+(g?g.name:gid));
+  toast("Submitted: "+(g?g.name:gid));
 }
 
 function rResults(){
