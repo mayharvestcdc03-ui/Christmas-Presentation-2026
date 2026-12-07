@@ -290,7 +290,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 }
 .hg input[type=text]{min-width:260px}
 .tag{font-size:12px;padding:3px 10px;border-radius:12px;background:#e4ece7;font-weight:600}
-.tag.sub{background:#d4f3e0;color:#0d693c}
+.tag.sub{background:#d4f3e0;color:#0d693c;user-select:none;touch-action:manipulation;cursor:default}
 .tag.edit{background:#fef3c7;color:#92400e}
 .col-locked{background:rgba(212,243,224,0.22)}
 .col-editing{background:rgba(254,243,199,0.45)}
@@ -456,7 +456,7 @@ function render(){nav();({score:rScore,results:rResults,hr:rHR})[page]()}
 
 function rScore(){
   const G=S.groups;
-  let h=`<h1>🎉 Fiesta Scoring Matrix</h1><p class="mu">Score all groups in one view. Entries are saved automatically on this device and synced live across devices. Click "Submit" per group when done (you can also click "Edit Score" later to update submitted scores).</p>
+  let h=`<h1>🎉 Fiesta Scoring Matrix</h1><p class="mu">Score all groups in one view. Entries are saved automatically on this device and synced live across devices. Click "Submit" per group when done.</p>
   <div class="bar"><label><b>Select Judge:</b> <select onchange="judge=this.value;rScore()">${S.judges.map(j=>`<option value="${j.id}" ${j.id===judge?"selected":""}>${esc(j.name)}</option>`).join("")}</select></label></div>`;
   if(!judge){$("#main").innerHTML=h+`<div class="warn">Add at least one judge in HR Setup.</div>`;return}
   const stFor=g=>{
@@ -482,7 +482,7 @@ function rScore(){
     const s=states[g.id];
     if(s.locked){
       const editedNote=s.orig.editedAt?`<small class="mu">Edited ${new Date(s.orig.editedAt).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}</small>`:"";
-      return `<td class="${s.tdCls}"><span class="tag sub" id="st-${g.id}">Submitted</span>${editedNote}<div class="row" style="justify-content:center"><button class="s" onclick="editEv('${g.id}')">✏️ Edit Score</button></div></td>`;
+      return `<td class="${s.tdCls}"><span class="tag sub" id="st-${g.id}" onclick="secretUnlockTap('${g.id}')">Submitted</span>${editedNote}</td>`;
     }
     if(s.editing){
       return `<td class="${s.tdCls}"><span class="tag edit" id="st-${g.id}">Editing</span><div class="row" style="justify-content:center"><button class="p" onclick="submitEv('${g.id}')">Save &amp; Update</button><button class="s" onclick="cancelEditEv('${g.id}')">Cancel</button></div></td>`;
@@ -501,6 +501,24 @@ function refresh(gid){
   if(st && !isEditing(gid,judge)){
     st.textContent=e.submitted?"Submitted":"Draft";
     st.className="tag "+(e.submitted?"sub":"");
+  }
+}
+const EDIT_PIN="2026";
+let badgeTapState={gid:"",count:0,at:0};
+function secretUnlockTap(gid){
+  const now=Date.now();
+  if(badgeTapState.gid===gid&&(now-badgeTapState.at)<=450){
+    badgeTapState.count++;
+  }else{
+    badgeTapState={gid,count:1,at:now};
+  }
+  badgeTapState.at=now;
+  if(badgeTapState.count>=2){
+    badgeTapState={gid:"",count:0,at:0};
+    const pin=prompt("Enter Organizer PIN to edit submitted score:");
+    if(pin===null)return;
+    if(pin.trim()===EDIT_PIN)editEv(gid);
+    else toast("Invalid PIN");
   }
 }
 function editEv(gid){
