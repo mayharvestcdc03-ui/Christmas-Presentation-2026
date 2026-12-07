@@ -1,0 +1,9 @@
+.git/
+.wrangler/
+.gitignore
+.assetsignore
+wrangler.jsonc
+server.js
+package.json
+data/
+MHC_Christmas_Presentation_2026 (1).html

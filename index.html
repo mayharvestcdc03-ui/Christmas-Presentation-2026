@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MHC Christmas Presentation 2026 | Philippine Fiesta Judges' Scoring</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <link rel="icon" type="image/png" href="/assets/mhc-logo.png">
 <style>
 :root{
@@ -395,10 +396,12 @@ const KEY="mhc_xmas_2026_v1";
 const RESET_FLAG_KEY="mhc_xmas_2026_pending_reset";
 const uid=()=>Math.random().toString(36).slice(2,9);
 const fresh=()=>({groups:[1,2,3,4,5].map(i=>({id:"g"+i,name:"Group "+i,late:false,verified:false})),
-  judges:[1,2,3,4,5].map(i=>({id:"j"+i,name:"Judge "+i})),evals:{},resetAt:0});
+  judges:[1,2,3,4,5].map(i=>({id:"j"+i,name:"Judge "+i})),evals:{},resetAt:0,groupsUpdatedAt:0,judgesUpdatedAt:0});
 let S;try{S=JSON.parse(localStorage.getItem(KEY))||fresh()}catch(e){S=fresh()}
 if(!S||typeof S!=="object")S=fresh();
 S.resetAt=Number(S.resetAt)||0;
+S.groupsUpdatedAt=Number(S.groupsUpdatedAt)||0;
+S.judgesUpdatedAt=Number(S.judgesUpdatedAt)||0;
 if(!Array.isArray(S.groups))S.groups=fresh().groups;
 if(!Array.isArray(S.judges))S.judges=fresh().judges;
 if(!S.evals||typeof S.evals!=="object")S.evals={};
@@ -673,38 +676,209 @@ function rHR(){
   <label class="s" style="padding:8px 14px;border:1px solid var(--g);border-radius:6px;cursor:pointer;font-weight:600;color:var(--g)">Restore Backup<input type="file" accept=".json" hidden onchange="restore(this.files[0])"></label>
   <button class="s" style="color:var(--red);border-color:var(--red)" onclick="resetAll()">Reset All Data</button></div></div>`;
 }
-function grp(id,k,v){if(!hrUnlocked){toast("Unlock HR Setup first");return;}S.groups.find(g=>g.id===id)[k]=v;save();rHR();toast("Saved")}
+function grp(id,k,v){if(!hrUnlocked){toast("Unlock HR Setup first");return;}S.groups.find(g=>g.id===id)[k]=v;S.groupsUpdatedAt=Math.max(Date.now(),(Number(S.groupsUpdatedAt)||0)+1);save();rHR();toast("Saved")}
 function saveJudges(){
   if(!hrUnlocked){toast("Unlock HR Setup first");return;}
   const names=$("#jl").value.split("\n").map(s=>s.trim()).filter(Boolean);
   const old=S.judges;
   S.judges=names.map((n,i)=>({id:old[i]?.id||"j"+uid(),name:n}));
   if(!S.judges.some(j=>j.id===judge))judge=S.judges[0]?.id||"";
+  S.judgesUpdatedAt=Math.max(Date.now(),(Number(S.judgesUpdatedAt)||0)+1);
   try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
   clearTimeout(syncTimer);
   pushSync({replaceJudges:true});
   rHR();toast("Judges saved");
 }
-async function sendServerReset(stateObj){
-  try{
-    setSyncStatus("syncing","Resetting server...");
-    const res=await fetch("/api/reset",{
-      method:"POST",
-      headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({...stateObj,forceReplace:true,resetAt:Number(stateObj.resetAt)||Date.now()})
-    });
-    if(res.ok){
-      const json=await res.json();
-      if(json&&json.data){
-        S={...fresh(),...json.data,resetAt:Number(json.data.resetAt)||Number(stateObj.resetAt)||Date.now()};
-        if(!S.judges.some(j=>j.id===judge))judge=S.judges[0]?.id||"";
-        try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
-      }
-      setPendingReset(false);
-      setSyncStatus("synced","Live Synced");
-      return true;
+const SUPABASE_URL="https://svquyjpguhrmhzbgynsw.supabase.co";
+const SUPABASE_KEY="sb_publishable_J6udCVSr_aA2_LYp5QcSGQ_hMFu_wMA";
+const SUPABASE_ROOM="mhc_christmas_presentation_2026";
+const IS_STATIC_HOST=/\.workers\.dev$|\.pages\.dev$/i.test(location.hostname);
+let supabaseClient=null;
+try{
+  if(window.supabase&&window.supabase.createClient){
+    supabaseClient=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+  }
+}catch(e){}
+
+function mergeCloudState(baseRaw, incomingRaw, opts){
+  const bBase=fresh();
+  const base=(baseRaw&&typeof baseRaw==="object")?{
+    ...bBase,...baseRaw,
+    groups:Array.isArray(baseRaw.groups)&&baseRaw.groups.length?baseRaw.groups:bBase.groups,
+    judges:Array.isArray(baseRaw.judges)&&baseRaw.judges.length?baseRaw.judges:bBase.judges,
+    evals:baseRaw.evals&&typeof baseRaw.evals==="object"&&!Array.isArray(baseRaw.evals)?{...baseRaw.evals}:{},
+    resetAt:Number(baseRaw.resetAt)||0,
+    groupsUpdatedAt:Number(baseRaw.groupsUpdatedAt)||0,
+    judgesUpdatedAt:Number(baseRaw.judgesUpdatedAt)||0
+  }:bBase;
+  if(!incomingRaw||typeof incomingRaw!=="object")return base;
+  const inc=incomingRaw;
+  const baseResetAt=Number(base.resetAt)||0;
+  const inResetAt=Number(inc.resetAt)||0;
+
+  if(inResetAt<baseResetAt)return base;
+  if((opts&&opts.forceReplace===true)||inResetAt>baseResetAt){
+    return{
+      groups:Array.isArray(inc.groups)&&inc.groups.length?inc.groups:bBase.groups,
+      judges:Array.isArray(inc.judges)&&inc.judges.length?inc.judges:bBase.judges,
+      evals:inc.evals&&typeof inc.evals==="object"&&!Array.isArray(inc.evals)?{...inc.evals}:{},
+      resetAt:inResetAt,
+      groupsUpdatedAt:Number(inc.groupsUpdatedAt)||inResetAt,
+      judgesUpdatedAt:Number(inc.judgesUpdatedAt)||inResetAt
+    };
+  }
+
+  let groups=base.groups;
+  let groupsUpdatedAt=base.groupsUpdatedAt;
+  const inGroupsAt=Number(inc.groupsUpdatedAt)||0;
+  if(Array.isArray(inc.groups)&&inc.groups.length){
+    if(inGroupsAt>base.groupsUpdatedAt){
+      groups=inc.groups;
+      groupsUpdatedAt=inGroupsAt;
+    }else if(inGroupsAt===base.groupsUpdatedAt){
+      const gm=new Map();
+      base.groups.forEach(g=>gm.set(g.id,g));
+      inc.groups.forEach(g=>{const ex=gm.get(g.id);gm.set(g.id,ex?{...ex,...g}:g);});
+      groups=Array.from(gm.values());
     }
-  }catch(e){}
+  }
+
+  let judges=base.judges;
+  let judgesUpdatedAt=base.judgesUpdatedAt;
+  const inJudgesAt=Number(inc.judgesUpdatedAt)||0;
+  if(Array.isArray(inc.judges)&&inc.judges.length){
+    if((opts&&opts.replaceJudges===true)||inJudgesAt>base.judgesUpdatedAt){
+      judges=inc.judges;
+      judgesUpdatedAt=Math.max(inJudgesAt,base.judgesUpdatedAt);
+    }else if(inJudgesAt===base.judgesUpdatedAt){
+      const jm=new Map();
+      base.judges.forEach(j=>jm.set(j.id,j));
+      inc.judges.forEach(j=>{const ex=jm.get(j.id);jm.set(j.id,ex?{...ex,...j}:j);});
+      judges=Array.from(jm.values());
+    }
+  }
+
+  const evals={...base.evals};
+  if(inc.evals&&typeof inc.evals==="object"){
+    for(const [k,evObj] of Object.entries(inc.evals)){
+      if(!evObj||typeof evObj!=="object")continue;
+      const cur=evals[k];
+      if(!cur){
+        evals[k]={...evObj,scores:{...(evObj.scores||{})}};
+      }else{
+        const inTs=Number(evObj.updatedAt)||0;
+        const curTs=Number(cur.updatedAt)||0;
+        if(inTs>curTs||(inTs===curTs&&evObj.submitted&&!cur.submitted)){
+          evals[k]={
+            ...cur,
+            ...evObj,
+            scores:{...(cur.scores||{}),...(evObj.scores||{})},
+            submitted:!!evObj.submitted,
+            updatedAt:inTs
+          };
+        }
+      }
+    }
+  }
+
+  return{groups,judges,evals,resetAt:baseResetAt,groupsUpdatedAt,judgesUpdatedAt};
+}
+window.mergeCloudState=mergeCloudState;
+
+function absorbRemoteChanges(serverData){
+  if(!serverData||typeof serverData!=="object")return;
+  let changed=false;
+  let scoreChanged=false;
+  if(serverData.evals){
+    for(const [k,evObj] of Object.entries(serverData.evals)){
+      if(!evObj||typeof evObj!=="object")continue;
+      const localEv=S.evals[k];
+      const inTs=Number(evObj.updatedAt)||0;
+      const localTs=Number(localEv&&localEv.updatedAt)||0;
+      const shouldAccept=!localEv||inTs>localTs||(inTs===localTs&&evObj.submitted&&!localEv.submitted)||(inTs===localTs&&JSON.stringify(localEv)!==JSON.stringify(evObj));
+      if(shouldAccept){
+        const [,jId]=k.split(":");
+        if(page!=="score"||jId!==judge){
+          S.evals[k]=evObj;
+          changed=true;
+          scoreChanged=true;
+        }
+      }
+    }
+  }
+  const srvGAt=Number(serverData.groupsUpdatedAt)||0;
+  const locGAt=Number(S.groupsUpdatedAt)||0;
+  if(serverData.groups&&srvGAt>=locGAt&&JSON.stringify(serverData.groups)!==JSON.stringify(S.groups)){
+    if(page!=="hr"){
+      S.groups=serverData.groups;
+      S.groupsUpdatedAt=srvGAt;
+      changed=true;
+    }
+  }
+  const srvJAt=Number(serverData.judgesUpdatedAt)||0;
+  const locJAt=Number(S.judgesUpdatedAt)||0;
+  if(serverData.judges&&srvJAt>=locJAt&&JSON.stringify(serverData.judges)!==JSON.stringify(S.judges)){
+    if(page!=="hr"){
+      S.judges=serverData.judges;
+      S.judgesUpdatedAt=srvJAt;
+      if(!S.judges.some(j=>j.id===judge))judge=S.judges[0]?.id||"";
+      changed=true;
+    }
+  }
+  if(changed){
+    try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+    if(page==="results"){
+      rResults();
+    }else if(page==="score"&&scoreChanged&&Object.keys(editDrafts).length===0){
+      rScore();
+    }
+  }
+}
+
+async function sendServerReset(stateObj){
+  setSyncStatus("syncing","Resetting cloud...");
+  const resetPayload={
+    groups:Array.isArray(stateObj.groups)?stateObj.groups:fresh().groups,
+    judges:Array.isArray(stateObj.judges)?stateObj.judges:fresh().judges,
+    evals:stateObj.evals&&typeof stateObj.evals==="object"?stateObj.evals:{},
+    resetAt:Number(stateObj.resetAt)||Date.now(),
+    groupsUpdatedAt:Number(stateObj.groupsUpdatedAt)||Date.now(),
+    judgesUpdatedAt:Number(stateObj.judgesUpdatedAt)||Date.now()
+  };
+  let supaOk=false, apiOk=false;
+  if(supabaseClient){
+    try{
+      const {error}=await supabaseClient.from("party_sync").upsert({
+        room:SUPABASE_ROOM,
+        data:resetPayload,
+        updated_at:new Date().toISOString()
+      });
+      if(!error)supaOk=true;
+    }catch(e){}
+  }
+  if(!IS_STATIC_HOST){
+    try{
+      const res=await fetch("/api/reset",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({...resetPayload,forceReplace:true})
+      });
+      if(res.ok){
+        const json=await res.json();
+        if(json&&json.data){
+          S={...fresh(),...json.data,resetAt:Number(json.data.resetAt)||resetPayload.resetAt};
+          if(!S.judges.some(j=>j.id===judge))judge=S.judges[0]?.id||"";
+          try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+        }
+        apiOk=true;
+      }
+    }catch(e){}
+  }
+  if(supaOk||apiOk){
+    setPendingReset(false);
+    setSyncStatus("synced",supaOk?"Cloud Live":"Server Synced");
+    return true;
+  }
   setSyncStatus("synced","Reset Pending Sync");
   return false;
 }
@@ -714,7 +888,9 @@ function applyServerReset(serverData){
     ...fresh(),
     ...serverData,
     evals:serverData.evals&&typeof serverData.evals==="object"?serverData.evals:{},
-    resetAt:Number(serverData.resetAt)||0
+    resetAt:Number(serverData.resetAt)||0,
+    groupsUpdatedAt:Number(serverData.groupsUpdatedAt)||0,
+    judgesUpdatedAt:Number(serverData.judgesUpdatedAt)||0
   };
   if(!S.judges.some(j=>j.id===judge))judge=S.judges[0]?.id||"";
   setPendingReset(false);
@@ -729,6 +905,8 @@ function restore(file){
     if(!d.groups||!d.judges||!d.evals)throw 0;
     const nextResetAt=Math.max(Date.now(),(Number(S.resetAt)||0)+1);
     d.resetAt=nextResetAt;
+    d.groupsUpdatedAt=nextResetAt;
+    d.judgesUpdatedAt=nextResetAt;
     clearTimeout(syncTimer);
     editDrafts={};
     S=d;judge=S.judges[0]?.id||"";
@@ -737,7 +915,7 @@ function restore(file){
     render();
     const ok=await sendServerReset(S);
     if(ok){render();toast("Backup restored across all devices");}
-    else{toast("Restored locally — syncing to server...");}
+    else{toast("Restored locally — syncing to cloud...");}
   }catch(e){toast("Invalid backup file")}};
   r.readAsText(file);
 }
@@ -749,6 +927,8 @@ async function resetAll(){
   const nextResetAt=Math.max(Date.now(),(Number(S.resetAt)||0)+1);
   S=fresh();
   S.resetAt=nextResetAt;
+  S.groupsUpdatedAt=nextResetAt;
+  S.judgesUpdatedAt=nextResetAt;
   judge=S.judges[0]?.id||"";
   setPendingReset(true);
   try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
@@ -758,22 +938,22 @@ async function resetAll(){
     render();
     toast("All data reset across all devices");
   }else{
-    toast("Cleared locally — retrying server reset...");
+    toast("Cleared locally — retrying cloud reset...");
   }
 }
 
-// Server Synchronization
+// Cloud & Server Synchronization
 function setSyncStatus(status, text){
   const el=$("#syncBadge");
   if(!el) return;
   if(status==="synced"){
-    el.textContent="🟢 "+(text||"Live Synced");
+    el.textContent="🟢 "+(text||"Cloud Live");
     el.style.background="rgba(255,255,255,0.2)";
   } else if(status==="syncing"){
     el.textContent="🟡 "+(text||"Syncing...");
     el.style.background="rgba(255,200,55,0.4)";
   } else {
-    el.textContent="🔴 "+(text||"Offline Mode");
+    el.textContent="🔴 "+(text||"Saved Locally");
     el.style.background="rgba(179,38,30,0.4)";
   }
 }
@@ -788,26 +968,75 @@ async function pushSync(extra){
   if(isSyncing){syncQueued=true;return;}
   isSyncing=true;
   try{
-    setSyncStatus("syncing","Saving to server...");
-    const payload=extra&&typeof extra==="object"?{...S,...extra}:S;
-    const res = await fetch("/api/sync", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-    if(res.ok){
-      const json = await res.json();
-      if(json && json.data && (Number(json.data.resetAt)||0) > (Number(S.resetAt)||0)){
-        applyServerReset(json.data);
-        toast("Scores were reset by organizer");
-      }
-      setSyncStatus("synced","Live Synced");
-    } else {
-      setSyncStatus("synced","Saved Locally");
+    setSyncStatus("syncing","Saving to cloud...");
+    const opts=extra&&typeof extra==="object"?extra:{};
+    let supaOk=false, apiOk=false;
+
+    if(supabaseClient){
+      try{
+        let cloudBase=null;
+        if(!opts.forceReplace){
+          const {data:rows,error:selErr}=await supabaseClient
+            .from("party_sync")
+            .select("data")
+            .eq("room",SUPABASE_ROOM)
+            .limit(1);
+          if(!selErr&&rows&&rows.length&&rows[0].data){
+            cloudBase=rows[0].data;
+          }
+        }
+        if(cloudBase&&(Number(cloudBase.resetAt)||0)>(Number(S.resetAt)||0)){
+          applyServerReset(cloudBase);
+          toast("Scores were reset by organizer");
+          supaOk=true;
+        }else{
+          const merged=mergeCloudState(cloudBase||fresh(),S,opts);
+          const {error:upErr}=await supabaseClient.from("party_sync").upsert({
+            room:SUPABASE_ROOM,
+            data:merged,
+            updated_at:new Date().toISOString()
+          });
+          if(!upErr){
+            supaOk=true;
+            absorbRemoteChanges(merged);
+          }
+        }
+      }catch(e){}
     }
-  } catch(e){
-    setSyncStatus("synced","Saved Locally (Offline)");
-  } finally {
+
+    if(!IS_STATIC_HOST){
+      try{
+        const payload={...S,...opts};
+        const res=await fetch("/api/sync",{
+          method:"POST",
+          headers:{"Content-Type":"application/json"},
+          body:JSON.stringify(payload)
+        });
+        if(res.ok){
+          const json=await res.json();
+          if(json&&json.data){
+            if((Number(json.data.resetAt)||0)>(Number(S.resetAt)||0)){
+              applyServerReset(json.data);
+              toast("Scores were reset by organizer");
+            }else{
+              absorbRemoteChanges(json.data);
+            }
+          }
+          apiOk=true;
+        }
+      }catch(e){}
+    }
+
+    if(supaOk){
+      setSyncStatus("synced","Cloud Live");
+    }else if(apiOk){
+      setSyncStatus("synced","Server Synced");
+    }else{
+      setSyncStatus("offline","Saved Locally");
+    }
+  }catch(e){
+    setSyncStatus("offline","Saved Locally");
+  }finally{
     isSyncing=false;
     if(syncQueued){
       syncQueued=false;
@@ -818,73 +1047,78 @@ async function pushSync(extra){
 
 async function pullServerData(){
   if(isSyncing) return;
-  const startResetAt = Number(S.resetAt) || 0;
-  try{
-    const res = await fetch("/api/data", { cache: "no-store" });
-    if(res.ok){
-      const serverData = await res.json();
-      if((Number(S.resetAt) || 0) > startResetAt) return;
-      if(serverData){
-        const srvResetAt = Number(serverData.resetAt) || 0;
-        const localResetAt = Number(S.resetAt) || 0;
-        if(srvResetAt > localResetAt){
-          applyServerReset(serverData);
-          toast("Scores were reset by organizer");
-          return;
-        }
-        if(localResetAt > srvResetAt && isPendingReset()){
-          await sendServerReset(S);
-          return;
-        }
-        let changed = false;
-        let scoreChanged = false;
-        if(serverData.evals){
-          for(const [k, ev] of Object.entries(serverData.evals)){
-            if(!ev || typeof ev !== "object") continue;
-            const localEv = S.evals[k];
-            const inTs = Number(ev.updatedAt) || 0;
-            const localTs = Number(localEv && localEv.updatedAt) || 0;
-            const shouldAccept = !localEv || inTs > localTs || (inTs === localTs && JSON.stringify(localEv) !== JSON.stringify(ev));
-            if(shouldAccept){
-              const [gId, jId] = k.split(":");
-              if(page !== "score" || jId !== judge){
-                S.evals[k] = ev;
-                changed = true;
-                scoreChanged = true;
-              }
-            }
-          }
-        }
-        if(serverData.groups && JSON.stringify(serverData.groups) !== JSON.stringify(S.groups)){
-          if(page !== "hr"){
-            S.groups = serverData.groups;
-            changed = true;
-          }
-        }
-        if(serverData.judges && JSON.stringify(serverData.judges) !== JSON.stringify(S.judges)){
-          if(page !== "hr"){
-            S.judges = serverData.judges;
-            if(!S.judges.some(j=>j.id===judge)) judge=S.judges[0]?.id||"";
-            changed = true;
-          }
-        }
-        if(changed){
-          try{localStorage.setItem(KEY, JSON.stringify(S))}catch(e){}
-          if(page === "results"){
-            rResults();
-          } else if(page === "score" && scoreChanged && Object.keys(editDrafts).length === 0){
-            rScore();
-          }
+  const startResetAt=Number(S.resetAt)||0;
+  let serverData=null;
+  let connected=false;
+  let emptyCloud=false;
+
+  if(supabaseClient){
+    try{
+      const {data:rows,error}=await supabaseClient
+        .from("party_sync")
+        .select("data")
+        .eq("room",SUPABASE_ROOM)
+        .limit(1);
+      if(!error){
+        connected=true;
+        if(rows&&rows.length&&rows[0].data){
+          serverData=rows[0].data;
+        }else{
+          emptyCloud=true;
         }
       }
-      setSyncStatus("synced","Live Synced");
+    }catch(e){}
+  }
+
+  if(!serverData&&!IS_STATIC_HOST){
+    try{
+      const res=await fetch("/api/data",{cache:"no-store"});
+      if(res.ok){
+        connected=true;
+        serverData=await res.json();
+      }
+    }catch(e){}
+  }
+
+  if((Number(S.resetAt)||0)>startResetAt)return;
+
+  if(emptyCloud&&!serverData&&(Object.keys(S.evals||{}).length||S.groupsUpdatedAt||S.judgesUpdatedAt)){
+    await pushSync();
+    return;
+  }
+
+  if(serverData){
+    const srvResetAt=Number(serverData.resetAt)||0;
+    const localResetAt=Number(S.resetAt)||0;
+    if(srvResetAt>localResetAt){
+      applyServerReset(serverData);
+      toast("Scores were reset by organizer");
+      return;
     }
-  } catch(e){
-    // Background polling catch
+    if(localResetAt>srvResetAt&&isPendingReset()){
+      await sendServerReset(S);
+      return;
+    }
+    absorbRemoteChanges(serverData);
+  }
+
+  if(connected){
+    setSyncStatus("synced",supabaseClient?"Cloud Live":"Server Synced");
   }
 }
 
-setInterval(pullServerData, 3500);
+if(supabaseClient&&supabaseClient.channel){
+  try{
+    supabaseClient
+      .channel("realtime_xmas_2026")
+      .on("postgres_changes",{event:"*",schema:"public",table:"party_sync",filter:"room=eq."+SUPABASE_ROOM},()=>{
+        pullServerData();
+      })
+      .subscribe();
+  }catch(e){}
+}
+
+setInterval(pullServerData,6000);
 pullServerData();
 
 render();
