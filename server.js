@@ -17,8 +17,26 @@ const freshState = () => ({
   judges: [1, 2, 3, 4, 5].map(i => ({ id: "j" + i, name: "Judge " + i })),
   evals: {},
   resetAt: 0,
+  groupsUpdatedAt: 0,
+  judgesUpdatedAt: 0,
   lastUpdated: new Date().toISOString()
 });
+
+function stripEditHistory(evObj) {
+  if (!evObj || typeof evObj !== 'object') return evObj;
+  const copy = { ...evObj, scores: { ...(evObj.scores || {}) } };
+  delete copy.editedAt;
+  return copy;
+}
+
+function cleanEvalsMap(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw)) {
+    if (v && typeof v === 'object') out[k] = stripEditHistory(v);
+  }
+  return out;
+}
 
 function loadData() {
   try {
@@ -29,8 +47,10 @@ function loadData() {
       return {
         groups: Array.isArray(parsed.groups) && parsed.groups.length > 0 ? parsed.groups : base.groups,
         judges: Array.isArray(parsed.judges) && parsed.judges.length > 0 ? parsed.judges : base.judges,
-        evals: parsed.evals && typeof parsed.evals === 'object' && !Array.isArray(parsed.evals) ? parsed.evals : {},
+        evals: cleanEvalsMap(parsed.evals),
         resetAt: Number(parsed.resetAt) || 0,
+        groupsUpdatedAt: Number(parsed.groupsUpdatedAt) || 0,
+        judgesUpdatedAt: Number(parsed.judgesUpdatedAt) || 0,
         lastUpdated: parsed.lastUpdated || new Date().toISOString()
       };
     }
@@ -80,28 +100,40 @@ function mergeData(serverState, incoming) {
     return {
       groups: Array.isArray(incoming.groups) && incoming.groups.length > 0 ? incoming.groups : base.groups,
       judges: Array.isArray(incoming.judges) && incoming.judges.length > 0 ? incoming.judges : base.judges,
-      evals: incoming.evals && typeof incoming.evals === 'object' && !Array.isArray(incoming.evals) ? incoming.evals : {},
+      evals: cleanEvalsMap(incoming.evals),
       resetAt: nextResetAt,
+      groupsUpdatedAt: Number(incoming.groupsUpdatedAt) || nextResetAt,
+      judgesUpdatedAt: Number(incoming.judgesUpdatedAt) || nextResetAt,
       lastUpdated: new Date().toISOString()
     };
   }
 
   // Groups
+  const srvGAt = Number(serverState.groupsUpdatedAt) || 0;
+  const inGAt = Number(incoming.groupsUpdatedAt) || 0;
   if (Array.isArray(incoming.groups) && incoming.groups.length > 0) {
-    const groupMap = new Map();
-    serverState.groups.forEach(g => groupMap.set(g.id, g));
-    incoming.groups.forEach(g => {
-      const existing = groupMap.get(g.id);
-      groupMap.set(g.id, existing ? { ...existing, ...g } : g);
-    });
-    serverState.groups = Array.from(groupMap.values());
+    if (inGAt > srvGAt) {
+      serverState.groups = incoming.groups;
+      serverState.groupsUpdatedAt = inGAt;
+    } else if (inGAt === srvGAt) {
+      const groupMap = new Map();
+      serverState.groups.forEach(g => groupMap.set(g.id, g));
+      incoming.groups.forEach(g => {
+        const existing = groupMap.get(g.id);
+        groupMap.set(g.id, existing ? { ...existing, ...g } : g);
+      });
+      serverState.groups = Array.from(groupMap.values());
+    }
   }
 
   // Judges
+  const srvJAt = Number(serverState.judgesUpdatedAt) || 0;
+  const inJAt = Number(incoming.judgesUpdatedAt) || 0;
   if (Array.isArray(incoming.judges) && incoming.judges.length > 0) {
-    if (incoming.replaceJudges === true) {
+    if (incoming.replaceJudges === true || inJAt > srvJAt) {
       serverState.judges = incoming.judges;
-    } else {
+      serverState.judgesUpdatedAt = Math.max(inJAt, srvJAt);
+    } else if (inJAt === srvJAt) {
       const judgeMap = new Map();
       serverState.judges.forEach(j => judgeMap.set(j.id, j));
       incoming.judges.forEach(j => {
@@ -113,10 +145,11 @@ function mergeData(serverState, incoming) {
   }
 
   // Evaluations (key: "g1:j1", etc.)
+  serverState.evals = cleanEvalsMap(serverState.evals);
   if (incoming.evals && typeof incoming.evals === 'object') {
-    if (!serverState.evals) serverState.evals = {};
-    for (const [key, ev] of Object.entries(incoming.evals)) {
-      if (!ev || typeof ev !== 'object') continue;
+    for (const [key, rawEv] of Object.entries(incoming.evals)) {
+      if (!rawEv || typeof rawEv !== 'object') continue;
+      const ev = stripEditHistory(rawEv);
       if (!serverState.evals[key]) {
         serverState.evals[key] = ev;
       } else {
@@ -124,26 +157,28 @@ function mergeData(serverState, incoming) {
         const inTs = Number(ev.updatedAt) || 0;
         const curTs = Number(existing.updatedAt) || 0;
         if (inTs > curTs) {
-          serverState.evals[key] = {
+          serverState.evals[key] = stripEditHistory({
             ...existing,
             ...ev,
             scores: { ...(existing.scores || {}), ...(ev.scores || {}) },
             submitted: !!ev.submitted,
             updatedAt: inTs
-          };
+          });
         } else if (inTs === curTs && ev.submitted && !existing.submitted) {
-          serverState.evals[key] = {
+          serverState.evals[key] = stripEditHistory({
             ...existing,
             ...ev,
             scores: { ...(existing.scores || {}), ...(ev.scores || {}) },
             submitted: true
-          };
+          });
         }
       }
     }
   }
 
   serverState.resetAt = srvResetAt;
+  serverState.groupsUpdatedAt = Number(serverState.groupsUpdatedAt) || 0;
+  serverState.judgesUpdatedAt = Number(serverState.judgesUpdatedAt) || 0;
   serverState.lastUpdated = new Date().toISOString();
   return serverState;
 }

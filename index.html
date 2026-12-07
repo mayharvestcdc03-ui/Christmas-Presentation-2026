@@ -404,7 +404,17 @@ S.groupsUpdatedAt=Number(S.groupsUpdatedAt)||0;
 S.judgesUpdatedAt=Number(S.judgesUpdatedAt)||0;
 if(!Array.isArray(S.groups))S.groups=fresh().groups;
 if(!Array.isArray(S.judges))S.judges=fresh().judges;
-if(!S.evals||typeof S.evals!=="object")S.evals={};
+if(!S.evals||typeof S.evals!=="object"||Array.isArray(S.evals))S.evals={};
+const stripEditHistory=evObj=>{
+  if(!evObj||typeof evObj!=="object")return evObj;
+  const copy={...evObj,scores:{...(evObj.scores||{})}};
+  delete copy.editedAt;
+  return copy;
+};
+for(const [k,v] of Object.entries(S.evals)){
+  if(!v||typeof v!=="object")delete S.evals[k];
+  else S.evals[k]=stripEditHistory(v);
+}
 const isPendingReset=()=>{try{return localStorage.getItem(RESET_FLAG_KEY)==="1"}catch(e){return false}};
 const setPendingReset=v=>{try{if(v)localStorage.setItem(RESET_FLAG_KEY,"1");else localStorage.removeItem(RESET_FLAG_KEY)}catch(e){}};
 let page="score",judge=S.judges[0]?.id||"";
@@ -470,16 +480,16 @@ function rScore(){
   h+=`<div class="wrap"><table><thead><tr><th>CRITERIA</th>${G.map(g=>`<th>${esc(g.name)}</th>`).join("")}</tr></thead><tbody>`;
   for(const c of CRITERIA){
     h+=`<tr><td><b>${c.n}</b><small>Maximum: ${c.m} points</small><p>${c.d}</p></td>`+
-    G.map(g=>{const s=states[g.id];return `<td class="${s.tdCls}"><input type="number" min="0" max="${c.m}" step="1" value="${s.cur.scores[c.k]??""}" ${s.dis} oninput="setScore('${g.id}','${c.k}',this,${c.m})"> <small>/ ${c.m}</small></td>`;}).join("")+`</tr>`;
+    G.map(g=>{const s=states[g.id];return `<td class="${s.tdCls}"><input type="number" min="0" max="${c.m}" step="1" data-gid="${g.id}" data-field="score:${c.k}" value="${s.cur.scores[c.k]??""}" ${s.dis} oninput="setScore('${g.id}','${c.k}',this,${c.m})"> <small>/ ${c.m}</small></td>`;}).join("")+`</tr>`;
   }
   h+=`<tr class="sub"><td>JUDGING SUBTOTAL</td>${G.map(g=>`<td class="${states[g.id].tdCls}" id="sub-${g.id}"></td>`).join("")}</tr></tbody></table></div>
   <h2>Mechanics, Deductions &amp; Monitoring</h2><div class="wrap"><table><thead><tr><th>MECHANICS</th>${G.map(g=>`<th>${esc(g.name)}</th>`).join("")}</tr></thead><tbody>
-  <tr><td><b>Number of performers</b><p>Minimum 15, maximum 30. 5-point deduction if outside the range.</p></td>${G.map(g=>{const s=states[g.id];return `<td class="${s.tdCls}"><input type="number" min="1" value="${s.cur.people}" ${s.dis} oninput="setF('${g.id}','people',num(this.value))"></td>`;}).join("")}</tr>
-  <tr><td><b>Presentation time exceeded (seconds)</b><p>1 point per 30 seconds or fraction beyond 5 minutes.</p></td>${G.map(g=>{const s=states[g.id];return `<td class="${s.tdCls}"><input type="number" min="0" value="${s.cur.secs}" ${s.dis} oninput="setF('${g.id}','secs',num(this.value))"></td>`;}).join("")}</tr>
+  <tr><td><b>Number of performers</b><p>Minimum 15, maximum 30. 5-point deduction if outside the range.</p></td>${G.map(g=>{const s=states[g.id];return `<td class="${s.tdCls}"><input type="number" min="1" data-gid="${g.id}" data-field="people" value="${s.cur.people}" ${s.dis} oninput="setF('${g.id}','people',num(this.value))"></td>`;}).join("")}</tr>
+  <tr><td><b>Presentation time exceeded (seconds)</b><p>1 point per 30 seconds or fraction beyond 5 minutes.</p></td>${G.map(g=>{const s=states[g.id];return `<td class="${s.tdCls}"><input type="number" min="0" data-gid="${g.id}" data-field="secs" value="${s.cur.secs}" ${s.dis} oninput="setF('${g.id}','secs',num(this.value))"></td>`;}).join("")}</tr>
   <tr><td><b>HR late-submission deduction</b><p>2 points (one-time per group) for late final music and/or backdrop. Set by HR.</p></td>${G.map(g=>`<td class="${states[g.id].tdCls}"><span class="${g.late?"pen":"okc"}">${g.late?"−2 points":"0 points"}</span>${g.verified?"<small>🔒 HR verified</small>":""}</td>`).join("")}</tr>
-  <tr><td><b>Safety violation</b><p>Fireworks, pyrotechnics, open flames or fire hazards. For Organizing Committee decision.</p></td>${G.map(g=>{const s=states[g.id];return `<td class="${s.tdCls}"><label><input type="checkbox" ${s.cur.safety?"checked":""} ${s.dis} onchange="setF('${g.id}','safety',this.checked)"> Flag</label></td>`;}).join("")}</tr>
-  <tr><td><b>Attire / decorum concern</b><p>Inappropriate attire, exposure, wardrobe malfunction or content. For committee review.</p></td>${G.map(g=>{const s=states[g.id];return `<td class="${s.tdCls}"><label><input type="checkbox" ${s.cur.attire?"checked":""} ${s.dis} onchange="setF('${g.id}','attire',this.checked)"> Flag</label></td>`;}).join("")}</tr>
-  <tr><td><b>Judge comments</b></td>${G.map(g=>{const s=states[g.id];return `<td class="${s.tdCls}"><textarea placeholder="Comments…" ${s.dis} oninput="setF('${g.id}','comments',this.value)">${esc(s.cur.comments)}</textarea></td>`;}).join("")}</tr>
+  <tr><td><b>Safety violation</b><p>Fireworks, pyrotechnics, open flames or fire hazards. For Organizing Committee decision.</p></td>${G.map(g=>{const s=states[g.id];return `<td class="${s.tdCls}"><label><input type="checkbox" data-gid="${g.id}" data-field="safety" ${s.cur.safety?"checked":""} ${s.dis} onchange="setF('${g.id}','safety',this.checked)"> Flag</label></td>`;}).join("")}</tr>
+  <tr><td><b>Attire / decorum concern</b><p>Inappropriate attire, exposure, wardrobe malfunction or content. For committee review.</p></td>${G.map(g=>{const s=states[g.id];return `<td class="${s.tdCls}"><label><input type="checkbox" data-gid="${g.id}" data-field="attire" ${s.cur.attire?"checked":""} ${s.dis} onchange="setF('${g.id}','attire',this.checked)"> Flag</label></td>`;}).join("")}</tr>
+  <tr><td><b>Judge comments</b></td>${G.map(g=>{const s=states[g.id];return `<td class="${s.tdCls}"><textarea data-gid="${g.id}" data-field="comments" placeholder="Comments…" ${s.dis} oninput="setF('${g.id}','comments',this.value)">${esc(s.cur.comments)}</textarea></td>`;}).join("")}</tr>
   <tr class="fin"><td>FINAL SCORE<small>After all applicable deductions</small></td>${G.map(g=>`<td><span id="fin-${g.id}"></span><small id="ded-${g.id}"></small></td>`).join("")}</tr>
   <tr><td><b>Status</b></td>${G.map(g=>{
     const s=states[g.id];
@@ -700,13 +710,22 @@ try{
   }
 }catch(e){}
 
+function cleanEvalsMap(raw){
+  const out={};
+  if(!raw||typeof raw!=="object"||Array.isArray(raw))return out;
+  for(const [k,v] of Object.entries(raw)){
+    if(v&&typeof v==="object")out[k]=stripEditHistory(v);
+  }
+  return out;
+}
+
 function mergeCloudState(baseRaw, incomingRaw, opts){
   const bBase=fresh();
   const base=(baseRaw&&typeof baseRaw==="object")?{
     ...bBase,...baseRaw,
     groups:Array.isArray(baseRaw.groups)&&baseRaw.groups.length?baseRaw.groups:bBase.groups,
     judges:Array.isArray(baseRaw.judges)&&baseRaw.judges.length?baseRaw.judges:bBase.judges,
-    evals:baseRaw.evals&&typeof baseRaw.evals==="object"&&!Array.isArray(baseRaw.evals)?{...baseRaw.evals}:{},
+    evals:cleanEvalsMap(baseRaw.evals),
     resetAt:Number(baseRaw.resetAt)||0,
     groupsUpdatedAt:Number(baseRaw.groupsUpdatedAt)||0,
     judgesUpdatedAt:Number(baseRaw.judgesUpdatedAt)||0
@@ -721,7 +740,7 @@ function mergeCloudState(baseRaw, incomingRaw, opts){
     return{
       groups:Array.isArray(inc.groups)&&inc.groups.length?inc.groups:bBase.groups,
       judges:Array.isArray(inc.judges)&&inc.judges.length?inc.judges:bBase.judges,
-      evals:inc.evals&&typeof inc.evals==="object"&&!Array.isArray(inc.evals)?{...inc.evals}:{},
+      evals:cleanEvalsMap(inc.evals),
       resetAt:inResetAt,
       groupsUpdatedAt:Number(inc.groupsUpdatedAt)||inResetAt,
       judgesUpdatedAt:Number(inc.judgesUpdatedAt)||inResetAt
@@ -760,22 +779,23 @@ function mergeCloudState(baseRaw, incomingRaw, opts){
 
   const evals={...base.evals};
   if(inc.evals&&typeof inc.evals==="object"){
-    for(const [k,evObj] of Object.entries(inc.evals)){
-      if(!evObj||typeof evObj!=="object")continue;
+    for(const [k,rawEv] of Object.entries(inc.evals)){
+      if(!rawEv||typeof rawEv!=="object")continue;
+      const evObj=stripEditHistory(rawEv);
       const cur=evals[k];
       if(!cur){
-        evals[k]={...evObj,scores:{...(evObj.scores||{})}};
+        evals[k]=evObj;
       }else{
         const inTs=Number(evObj.updatedAt)||0;
         const curTs=Number(cur.updatedAt)||0;
         if(inTs>curTs||(inTs===curTs&&evObj.submitted&&!cur.submitted)){
-          evals[k]={
+          evals[k]=stripEditHistory({
             ...cur,
             ...evObj,
             scores:{...(cur.scores||{}),...(evObj.scores||{})},
             submitted:!!evObj.submitted,
             updatedAt:inTs
-          };
+          });
         }
       }
     }
@@ -787,29 +807,35 @@ window.mergeCloudState=mergeCloudState;
 
 function absorbRemoteChanges(serverData){
   if(!serverData||typeof serverData!=="object")return;
+  const activeEl=document.activeElement;
+  const activeGid=(page==="score"&&activeEl&&activeEl.dataset&&activeEl.dataset.gid)?activeEl.dataset.gid:"";
+  const activeField=(activeGid&&activeEl.dataset.field)?activeEl.dataset.field:"";
+  const selStart=activeEl&&typeof activeEl.selectionStart==="number"?activeEl.selectionStart:null;
+  const selEnd=activeEl&&typeof activeEl.selectionEnd==="number"?activeEl.selectionEnd:null;
   let changed=false;
-  let scoreChanged=false;
-  if(serverData.evals){
-    for(const [k,evObj] of Object.entries(serverData.evals)){
-      if(!evObj||typeof evObj!=="object")continue;
+  if(serverData.evals&&typeof serverData.evals==="object"){
+    for(const [k,rawEv] of Object.entries(serverData.evals)){
+      if(!rawEv||typeof rawEv!=="object")continue;
+      const evObj=stripEditHistory(rawEv);
       const localEv=S.evals[k];
       const inTs=Number(evObj.updatedAt)||0;
       const localTs=Number(localEv&&localEv.updatedAt)||0;
-      const shouldAccept=!localEv||inTs>localTs||(inTs===localTs&&evObj.submitted&&!localEv.submitted)||(inTs===localTs&&JSON.stringify(localEv)!==JSON.stringify(evObj));
+      const shouldAccept=!localEv||inTs>localTs||(inTs===localTs&&evObj.submitted&&!localEv.submitted);
       if(shouldAccept){
-        const [,jId]=k.split(":");
-        if(page!=="score"||jId!==judge){
-          S.evals[k]=evObj;
-          changed=true;
-          scoreChanged=true;
+        const [gId,jId]=k.split(":");
+        if(page==="score"&&jId===judge){
+          if(isEditing(gId,jId))continue;
+          if(activeGid===gId&&!evObj.submitted)continue;
         }
+        S.evals[k]=evObj;
+        changed=true;
       }
     }
   }
   const srvGAt=Number(serverData.groupsUpdatedAt)||0;
   const locGAt=Number(S.groupsUpdatedAt)||0;
   if(serverData.groups&&srvGAt>=locGAt&&JSON.stringify(serverData.groups)!==JSON.stringify(S.groups)){
-    if(page!=="hr"){
+    if(page!=="hr"||!hrUnlocked){
       S.groups=serverData.groups;
       S.groupsUpdatedAt=srvGAt;
       changed=true;
@@ -818,7 +844,7 @@ function absorbRemoteChanges(serverData){
   const srvJAt=Number(serverData.judgesUpdatedAt)||0;
   const locJAt=Number(S.judgesUpdatedAt)||0;
   if(serverData.judges&&srvJAt>=locJAt&&JSON.stringify(serverData.judges)!==JSON.stringify(S.judges)){
-    if(page!=="hr"){
+    if(page!=="hr"||!hrUnlocked){
       S.judges=serverData.judges;
       S.judgesUpdatedAt=srvJAt;
       if(!S.judges.some(j=>j.id===judge))judge=S.judges[0]?.id||"";
@@ -829,8 +855,17 @@ function absorbRemoteChanges(serverData){
     try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
     if(page==="results"){
       rResults();
-    }else if(page==="score"&&scoreChanged&&Object.keys(editDrafts).length===0){
+    }else if(page==="score"&&Object.keys(editDrafts).length===0){
       rScore();
+      if(activeGid&&activeField){
+        const nextEl=$("#main [data-gid=\""+activeGid+"\"][data-field=\""+activeField+"\"]");
+        if(nextEl&&!nextEl.disabled){
+          nextEl.focus();
+          if(selStart!==null&&selEnd!==null){
+            try{nextEl.setSelectionRange(selStart,selEnd)}catch(e){}
+          }
+        }
+      }
     }
   }
 }
@@ -887,7 +922,7 @@ function applyServerReset(serverData){
   S={
     ...fresh(),
     ...serverData,
-    evals:serverData.evals&&typeof serverData.evals==="object"?serverData.evals:{},
+    evals:cleanEvalsMap(serverData.evals),
     resetAt:Number(serverData.resetAt)||0,
     groupsUpdatedAt:Number(serverData.groupsUpdatedAt)||0,
     judgesUpdatedAt:Number(serverData.judgesUpdatedAt)||0
@@ -904,6 +939,7 @@ function restore(file){
     const d=JSON.parse(r.result);
     if(!d.groups||!d.judges||!d.evals)throw 0;
     const nextResetAt=Math.max(Date.now(),(Number(S.resetAt)||0)+1);
+    d.evals=cleanEvalsMap(d.evals);
     d.resetAt=nextResetAt;
     d.groupsUpdatedAt=nextResetAt;
     d.judgesUpdatedAt=nextResetAt;
