@@ -116,16 +116,29 @@ function mergeData(serverState, incoming) {
   if (incoming.evals && typeof incoming.evals === 'object') {
     if (!serverState.evals) serverState.evals = {};
     for (const [key, ev] of Object.entries(incoming.evals)) {
+      if (!ev || typeof ev !== 'object') continue;
       if (!serverState.evals[key]) {
         serverState.evals[key] = ev;
       } else {
         const existing = serverState.evals[key];
-        serverState.evals[key] = {
-          ...existing,
-          ...ev,
-          scores: { ...(existing.scores || {}), ...(ev.scores || {}) },
-          submitted: ev.submitted || existing.submitted
-        };
+        const inTs = Number(ev.updatedAt) || 0;
+        const curTs = Number(existing.updatedAt) || 0;
+        if (inTs > curTs) {
+          serverState.evals[key] = {
+            ...existing,
+            ...ev,
+            scores: { ...(existing.scores || {}), ...(ev.scores || {}) },
+            submitted: !!ev.submitted,
+            updatedAt: inTs
+          };
+        } else if (inTs === curTs && ev.submitted && !existing.submitted) {
+          serverState.evals[key] = {
+            ...existing,
+            ...ev,
+            scores: { ...(existing.scores || {}), ...(ev.scores || {}) },
+            submitted: true
+          };
+        }
       }
     }
   }
