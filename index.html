@@ -504,6 +504,28 @@ function refresh(gid){
   }
 }
 const EDIT_PIN="2026";
+const HR_LOCK_KEY="mhc_xmas_2026_hr_unlocked";
+let hrUnlocked=false;try{hrUnlocked=sessionStorage.getItem(HR_LOCK_KEY)==="1"}catch(e){}
+function unlockHR(){
+  const inp=$("#hrPin"), err=$("#hrPinErr");
+  const val=inp?inp.value.trim():"";
+  if(val===EDIT_PIN){
+    hrUnlocked=true;
+    try{sessionStorage.setItem(HR_LOCK_KEY,"1")}catch(e){}
+    rHR();
+    toast("HR Setup unlocked");
+  }else{
+    if(err)err.textContent="Incorrect password. Please try again.";
+    toast("Invalid password");
+    if(inp){inp.value="";inp.focus();}
+  }
+}
+function lockHR(){
+  hrUnlocked=false;
+  try{sessionStorage.removeItem(HR_LOCK_KEY)}catch(e){}
+  rHR();
+  toast("HR Setup locked");
+}
 let badgeTapState={gid:"",count:0,at:0};
 function secretUnlockTap(gid){
   const now=Date.now();
@@ -625,7 +647,22 @@ function exportCSV(){
 function dl(name,text,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500)}
 
 function rHR(){
-  $("#main").innerHTML=`<h1>⚙️ HR Setup &amp; Mechanics</h1><p class="mu">Configure participating groups, judges, and late submissions. Final submission deadline: <b>December 11, 2026, 4:00 PM</b>.</p>
+  if(!hrUnlocked){
+    $("#main").innerHTML=`<div class="panel" style="max-width:420px;margin:20px auto">
+      <h1 style="margin-top:0">🔒 HR Setup Locked</h1>
+      <p class="mu">Enter the Organizer / HR password to manage groups, judges, deductions, backup, and reset.</p>
+      <label><b>HR Password</b></label>
+      <input id="hrPin" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter password" style="width:100%;margin-top:6px" onkeydown="if(event.key==='Enter')unlockHR()">
+      <div id="hrPinErr" style="color:var(--red);font-size:12.5px;font-weight:600;margin-top:6px;min-height:18px"></div>
+      <div class="row"><button class="p" onclick="unlockHR()">Unlock HR Setup</button></div>
+    </div>`;
+    setTimeout(()=>{const el=$("#hrPin");if(el)el.focus();},30);
+    return;
+  }
+  $("#main").innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+    <div><h1>⚙️ HR Setup &amp; Mechanics</h1><p class="mu" style="margin-top:0">Configure participating groups, judges, and late submissions. Final submission deadline: <b>December 11, 2026, 4:00 PM</b>.</p></div>
+    <button class="s" onclick="lockHR()">🔒 Lock HR Setup</button>
+  </div>
   <div class="panel"><h2 style="margin-top:0">Participating Groups</h2>
   ${S.groups.map(g=>`<div class="hg"><input type="text" value="${esc(g.name)}" onchange="grp('${g.id}','name',this.value.trim()||'${esc(g.name)}')">
     <label><input type="checkbox" ${g.late?"checked":""} ${g.verified?"disabled":""} onchange="grp('${g.id}','late',this.checked)"> Late music and/or backdrop (−2 points)</label>
@@ -639,8 +676,9 @@ function rHR(){
   <label class="s" style="padding:8px 14px;border:1px solid var(--g);border-radius:6px;cursor:pointer;font-weight:600;color:var(--g)">Restore Backup<input type="file" accept=".json" hidden onchange="restore(this.files[0])"></label>
   <button class="s" style="color:var(--red);border-color:var(--red)" onclick="resetAll()">Reset All Data</button></div></div>`;
 }
-function grp(id,k,v){S.groups.find(g=>g.id===id)[k]=v;save();rHR();toast("Saved")}
+function grp(id,k,v){if(!hrUnlocked){toast("Unlock HR Setup first");return;}S.groups.find(g=>g.id===id)[k]=v;save();rHR();toast("Saved")}
 function saveJudges(){
+  if(!hrUnlocked){toast("Unlock HR Setup first");return;}
   const names=$("#jl").value.split("\n").map(s=>s.trim()).filter(Boolean);
   const old=S.judges;
   S.judges=names.map((n,i)=>({id:old[i]?.id||"j"+uid(),name:n}));
@@ -687,6 +725,7 @@ function applyServerReset(serverData){
   render();
 }
 function restore(file){
+  if(!hrUnlocked){toast("Unlock HR Setup first");return;}
   if(!file)return;const r=new FileReader();
   r.onload=async()=>{try{
     const d=JSON.parse(r.result);
@@ -706,6 +745,7 @@ function restore(file){
   r.readAsText(file);
 }
 async function resetAll(){
+  if(!hrUnlocked){toast("Unlock HR Setup first");return;}
   if(!confirm("Delete ALL groups, judges, and scores across ALL devices? This cannot be undone."))return;
   clearTimeout(syncTimer);
   editDrafts={};
