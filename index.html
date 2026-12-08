@@ -699,10 +699,10 @@ function saveJudges(){
   pushSync({replaceJudges:true});
   rHR();toast("Judges saved");
 }
-const SUPABASE_URL="https://svquyjpguhrmhzbgynsw.supabase.co";
-const SUPABASE_KEY="sb_publishable_J6udCVSr_aA2_LYp5QcSGQ_hMFu_wMA";
+const SUPABASE_URL="https://uvougzutueydhvahhnlk.supabase.co";
+const SUPABASE_KEY="sb_publishable_6fi8_CKmDkkxv-LkFMCJHg_5qyRIAEu";
 const SUPABASE_ROOM="mhc_christmas_presentation_2026";
-const IS_STATIC_HOST=/\.workers\.dev$|\.pages\.dev$/i.test(location.hostname);
+const IS_STATIC_HOST=/\.workers\.dev$|\.pages\.dev$|\.onrender\.com$/i.test(location.hostname);
 let supabaseClient=null;
 try{
   if(window.supabase&&window.supabase.createClient){
