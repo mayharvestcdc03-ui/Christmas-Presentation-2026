@@ -12,9 +12,23 @@ if (!fs.existsSync(DATA_DIR)) {
 }
 
 // Default initial state
+const defaultJudgePasscode = i => String(1001 + i);
+
+function normalizeJudges(rawJudges) {
+  if (!Array.isArray(rawJudges) || rawJudges.length === 0) {
+    return [1, 2, 3, 4, 5].map(i => ({ id: "j" + i, name: "Judge " + i, passcode: String(1000 + i) }));
+  }
+  return rawJudges.map((j, i) => {
+    const id = (j && j.id) ? String(j.id) : ("j" + (i + 1));
+    const name = (j && j.name && String(j.name).trim()) ? String(j.name).trim() : ("Judge " + (i + 1));
+    const rawPin = (j && j.passcode !== undefined && j.passcode !== null) ? String(j.passcode).trim() : "";
+    return { ...(j && typeof j === 'object' ? j : {}), id, name, passcode: rawPin || defaultJudgePasscode(i) };
+  });
+}
+
 const freshState = () => ({
   groups: [1, 2, 3, 4, 5].map(i => ({ id: "g" + i, name: "Group " + i, late: false, verified: false })),
-  judges: [1, 2, 3, 4, 5].map(i => ({ id: "j" + i, name: "Judge " + i })),
+  judges: [1, 2, 3, 4, 5].map(i => ({ id: "j" + i, name: "Judge " + i, passcode: String(1000 + i) })),
   evals: {},
   resetAt: 0,
   groupsUpdatedAt: 0,
@@ -46,7 +60,7 @@ function loadData() {
       const base = freshState();
       return {
         groups: Array.isArray(parsed.groups) && parsed.groups.length > 0 ? parsed.groups : base.groups,
-        judges: Array.isArray(parsed.judges) && parsed.judges.length > 0 ? parsed.judges : base.judges,
+        judges: normalizeJudges(parsed.judges),
         evals: cleanEvalsMap(parsed.evals),
         resetAt: Number(parsed.resetAt) || 0,
         groupsUpdatedAt: Number(parsed.groupsUpdatedAt) || 0,
@@ -99,7 +113,7 @@ function mergeData(serverState, incoming) {
     const nextResetAt = Math.max(inResetAt, srvResetAt + 1, Date.now());
     return {
       groups: Array.isArray(incoming.groups) && incoming.groups.length > 0 ? incoming.groups : base.groups,
-      judges: Array.isArray(incoming.judges) && incoming.judges.length > 0 ? incoming.judges : base.judges,
+      judges: normalizeJudges(incoming.judges),
       evals: cleanEvalsMap(incoming.evals),
       resetAt: nextResetAt,
       groupsUpdatedAt: Number(incoming.groupsUpdatedAt) || nextResetAt,
@@ -131,18 +145,24 @@ function mergeData(serverState, incoming) {
   const inJAt = Number(incoming.judgesUpdatedAt) || 0;
   if (Array.isArray(incoming.judges) && incoming.judges.length > 0) {
     if (incoming.replaceJudges === true || inJAt > srvJAt) {
-      serverState.judges = incoming.judges;
+      serverState.judges = normalizeJudges(incoming.judges);
       serverState.judgesUpdatedAt = Math.max(inJAt, srvJAt);
     } else if (inJAt === srvJAt) {
       const judgeMap = new Map();
-      serverState.judges.forEach(j => judgeMap.set(j.id, j));
+      normalizeJudges(serverState.judges).forEach(j => judgeMap.set(j.id, j));
       incoming.judges.forEach(j => {
+        if (!j || !j.id) return;
         const existing = judgeMap.get(j.id);
-        judgeMap.set(j.id, existing ? { ...existing, ...j } : j);
+        const rawPin = (j.passcode !== undefined && j.passcode !== null) ? String(j.passcode).trim() : "";
+        const merged = existing
+          ? { ...existing, ...j, passcode: rawPin || existing.passcode }
+          : j;
+        judgeMap.set(j.id, merged);
       });
-      serverState.judges = Array.from(judgeMap.values());
+      serverState.judges = normalizeJudges(Array.from(judgeMap.values()));
     }
   }
+  serverState.judges = normalizeJudges(serverState.judges);
 
   // Evaluations (key: "g1:j1", etc.)
   serverState.evals = cleanEvalsMap(serverState.evals);

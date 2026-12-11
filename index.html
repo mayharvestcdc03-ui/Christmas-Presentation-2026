@@ -290,6 +290,10 @@ button:disabled{opacity:.5;cursor:not-allowed}
   border-bottom:1px solid var(--bd);
 }
 .hg input[type=text]{min-width:260px}
+.judge-idx{font-weight:700;color:var(--mu);min-width:28px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.judge-pin-input{width:120px !important;min-width:120px !important;font-family:ui-monospace,SFMono-Regular,Consolas,monospace !important;font-weight:700;text-align:center;letter-spacing:0.1em}
+.lock-card{max-width:440px;margin:20px auto}
+.judge-bar-pill{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .tag{font-size:12px;padding:3px 10px;border-radius:12px;background:#e4ece7;font-weight:600}
 .tag.sub{background:#d4f3e0;color:#0d693c;user-select:none;touch-action:manipulation;cursor:default}
 .tag.edit{background:#fef3c7;color:#92400e}
@@ -394,16 +398,29 @@ const CRITERIA=[
 
 const KEY="mhc_xmas_2026_v1";
 const RESET_FLAG_KEY="mhc_xmas_2026_pending_reset";
+const JUDGE_AUTH_KEY="mhc_xmas_2026_judge_auth";
 const uid=()=>Math.random().toString(36).slice(2,9);
+const defaultJudgePasscode=i=>String(1001+i);
+const normalizeJudges=raw=>{
+  if(!Array.isArray(raw)||!raw.length){
+    return [1,2,3,4,5].map(i=>({id:"j"+i,name:"Judge "+i,passcode:String(1000+i)}));
+  }
+  return raw.map((j,i)=>{
+    const id=(j&&j.id)?String(j.id):("j"+(i+1));
+    const name=(j&&j.name&&String(j.name).trim())?String(j.name).trim():("Judge "+(i+1));
+    const rawPin=(j&&j.passcode!==undefined&&j.passcode!==null)?String(j.passcode).trim():"";
+    return {...(j&&typeof j==="object"?j:{}),id,name,passcode:rawPin||defaultJudgePasscode(i)};
+  });
+};
 const fresh=()=>({groups:[1,2,3,4,5].map(i=>({id:"g"+i,name:"Group "+i,late:false,verified:false})),
-  judges:[1,2,3,4,5].map(i=>({id:"j"+i,name:"Judge "+i})),evals:{},resetAt:0,groupsUpdatedAt:0,judgesUpdatedAt:0});
+  judges:normalizeJudges(null),evals:{},resetAt:0,groupsUpdatedAt:0,judgesUpdatedAt:0});
 let S;try{S=JSON.parse(localStorage.getItem(KEY))||fresh()}catch(e){S=fresh()}
 if(!S||typeof S!=="object")S=fresh();
 S.resetAt=Number(S.resetAt)||0;
 S.groupsUpdatedAt=Number(S.groupsUpdatedAt)||0;
 S.judgesUpdatedAt=Number(S.judgesUpdatedAt)||0;
 if(!Array.isArray(S.groups))S.groups=fresh().groups;
-if(!Array.isArray(S.judges))S.judges=fresh().judges;
+S.judges=normalizeJudges(S.judges);
 if(!S.evals||typeof S.evals!=="object"||Array.isArray(S.evals))S.evals={};
 const stripEditHistory=evObj=>{
   if(!evObj||typeof evObj!=="object")return evObj;
@@ -417,7 +434,35 @@ for(const [k,v] of Object.entries(S.evals)){
 }
 const isPendingReset=()=>{try{return localStorage.getItem(RESET_FLAG_KEY)==="1"}catch(e){return false}};
 const setPendingReset=v=>{try{if(v)localStorage.setItem(RESET_FLAG_KEY,"1");else localStorage.removeItem(RESET_FLAG_KEY)}catch(e){}};
-let page="score",judge=S.judges[0]?.id||"";
+let unlockedJudge=null;
+try{
+  const rawAuth=sessionStorage.getItem(JUDGE_AUTH_KEY);
+  if(rawAuth){
+    const parsedAuth=JSON.parse(rawAuth);
+    if(parsedAuth&&parsedAuth.id&&parsedAuth.passcode!==undefined){
+      unlockedJudge={id:String(parsedAuth.id),passcode:String(parsedAuth.passcode)};
+    }
+  }
+}catch(e){unlockedJudge=null;}
+let selectedLoginJudgeId=S.judges[0]?.id||"";
+let editDrafts={};
+let page="score",judge="";
+function clearJudgeSession(){
+  unlockedJudge=null;
+  judge="";
+  editDrafts={};
+  try{sessionStorage.removeItem(JUDGE_AUTH_KEY)}catch(e){}
+}
+function getUnlockedJudge(){
+  if(!unlockedJudge||!unlockedJudge.id)return null;
+  const found=S.judges.find(j=>j.id===unlockedJudge.id);
+  if(!found||String(found.passcode)!==String(unlockedJudge.passcode)){
+    clearJudgeSession();
+    return null;
+  }
+  return found;
+}
+judge=getUnlockedJudge()?.id||"";
 const $=s=>document.querySelector(s);
 let syncTimer=null, isSyncing=false;
 
@@ -441,7 +486,6 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",
 const num=v=>Number(v)||0, f2=n=>num(n).toFixed(2);
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");setTimeout(()=>e.classList.remove("show"),1800)}
 function ev(g,j){const k=g+":"+j;return S.evals[k]||(S.evals[k]={scores:{},people:15,secs:0,safety:false,attire:false,comments:"",submitted:false,updatedAt:0})}
-let editDrafts={};
 const isEditing=(g,j)=>!!editDrafts[g+":"+j];
 const activeEv=(g,j)=>editDrafts[g+":"+j]||ev(g,j);
 function calc(e,g){
@@ -461,17 +505,47 @@ function ranking(){
   }).sort((a,b)=>b.avg-a.avg||b.theme-a.theme||b.perf-a.perf);
 }
 function nav(){
-  const items=[["score","Scoring"],["results","Results"],["hr","HR Setup"]];
+  const items=[
+    ["score","Scoring"],
+    ["results",hrUnlocked?"Results":"🔒 Results"],
+    ["hr",hrUnlocked?"HR Setup":"🔒 HR Setup"]
+  ];
   $("#nav").innerHTML=items.map(([k,t])=>`<button class="${page===k?"on":""}" onclick="go('${k}')">${t}</button>`).join("");
 }
 function go(p){page=p;render()}
 function render(){nav();({score:rScore,results:rResults,hr:rHR})[page]()}
 
 function rScore(){
+  const activeJudge=getUnlockedJudge();
+  if(!activeJudge){
+    if(!S.judges.length){
+      $("#main").innerHTML=`<div class="panel lock-card"><h1 style="margin-top:0">🔐 Judge Scoring Access</h1><div class="warn" style="margin-bottom:0">No judges configured yet. Ask HR to add judges in HR Setup.</div></div>`;
+      return;
+    }
+    if(!S.judges.some(j=>j.id===selectedLoginJudgeId))selectedLoginJudgeId=S.judges[0].id;
+    $("#main").innerHTML=`<div class="panel lock-card">
+      <h1 style="margin-top:0">🔐 Judge Scoring Access</h1>
+      <p class="mu">Select your name and enter your personal passcode to open your private scoring sheet.</p>
+      <label><b>Judge Name</b></label>
+      <select id="judgeLoginSel" style="width:100%;margin:6px 0 12px" onchange="selectedLoginJudgeId=this.value;$('#judgePinErr').textContent='';$('#judgePin').focus()">${S.judges.map(j=>`<option value="${esc(j.id)}" ${j.id===selectedLoginJudgeId?"selected":""}>${esc(j.name)}</option>`).join("")}</select>
+      <label><b>Personal Passcode</b></label>
+      <input id="judgePin" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter your passcode" style="width:100%;margin-top:6px" onkeydown="if(event.key==='Enter')unlockJudge()">
+      <div id="judgePinErr" style="color:var(--red);font-size:12.5px;font-weight:600;margin-top:6px;min-height:18px"></div>
+      <div class="row"><button class="p" onclick="unlockJudge()">Unlock Scoring Sheet</button></div>
+    </div>`;
+    setTimeout(()=>{
+      const mainEl=$("#main");
+      const active=document.activeElement;
+      if(!active||!mainEl||!mainEl.contains(active)){
+        const el=$("#judgePin");if(el)el.focus();
+      }
+    },30);
+    return;
+  }
+  judge=activeJudge.id;
   const G=S.groups;
   let h=`<h1>🎉 Fiesta Scoring Matrix</h1><p class="mu">Score all groups in one view. Entries are saved automatically on this device and synced live across devices. Click "Submit" per group when done.</p>
-  <div class="bar"><label><b>Select Judge:</b> <select onchange="judge=this.value;rScore()">${S.judges.map(j=>`<option value="${j.id}" ${j.id===judge?"selected":""}>${esc(j.name)}</option>`).join("")}</select></label></div>`;
-  if(!judge){$("#main").innerHTML=h+`<div class="warn">Add at least one judge in HR Setup.</div>`;return}
+  <div class="bar"><div class="judge-bar-pill"><b>👤 Active Judge:</b> <span style="font-size:15px;font-weight:800;color:#0f382c">${esc(activeJudge.name)}</span> <span class="tag sub">🔒 Private Sheet</span></div><button class="s" style="margin-left:auto" onclick="lockJudge()">🔄 Switch Judge / Lock</button></div>`;
   const stFor=g=>{
     const orig=ev(g.id,judge), cur=activeEv(g.id,judge), editing=isEditing(g.id,judge), locked=!!orig.submitted&&!editing;
     return {orig,cur,editing,locked,tdCls:editing?"col-editing":(locked?"col-locked":""),dis:locked?"disabled":""};
@@ -518,28 +592,58 @@ function refresh(gid){
 const EDIT_PIN="2026";
 const HR_LOCK_KEY="mhc_xmas_2026_hr_unlocked";
 let hrUnlocked=false;try{hrUnlocked=sessionStorage.getItem(HR_LOCK_KEY)==="1"}catch(e){}
-function unlockHR(){
-  const inp=$("#hrPin"), err=$("#hrPinErr");
+function unlockOrganizer(targetPage){
+  const isRes=targetPage==="results";
+  const inp=$(isRes?"#resultsPin":"#hrPin"), err=$(isRes?"#resultsPinErr":"#hrPinErr");
   const val=inp?inp.value.trim():"";
   if(val===EDIT_PIN){
     hrUnlocked=true;
     try{sessionStorage.setItem(HR_LOCK_KEY,"1")}catch(e){}
-    rHR();
-    toast("HR Setup unlocked");
+    render();
+    toast("Organizer access unlocked");
   }else{
     if(err)err.textContent="Incorrect password. Please try again.";
     toast("Invalid password");
     if(inp){inp.value="";inp.focus();}
   }
 }
+const unlockHR=()=>unlockOrganizer("hr");
 function lockHR(){
   hrUnlocked=false;
   try{sessionStorage.removeItem(HR_LOCK_KEY)}catch(e){}
-  rHR();
-  toast("HR Setup locked");
+  render();
+  toast("Organizer access locked");
+}
+function unlockJudge(){
+  const sel=$("#judgeLoginSel"), inp=$("#judgePin"), err=$("#judgePinErr");
+  const jid=sel?sel.value:"";
+  selectedLoginJudgeId=jid;
+  const target=S.judges.find(j=>j.id===jid);
+  if(!target){toast("Select a valid judge");return;}
+  const val=inp?inp.value.trim():"";
+  if(val&&val===String(target.passcode)){
+    unlockedJudge={id:target.id,passcode:String(target.passcode)};
+    judge=target.id;
+    try{sessionStorage.setItem(JUDGE_AUTH_KEY,JSON.stringify(unlockedJudge))}catch(e){}
+    rScore();
+    toast("Unlocked: "+target.name);
+  }else{
+    if(err)err.textContent="Incorrect passcode for "+target.name+". Please try again.";
+    toast("Invalid passcode");
+    if(inp){inp.value="";inp.focus();}
+  }
+}
+function lockJudge(){
+  if(Object.keys(editDrafts).length>0){
+    if(!confirm("You have unsaved edits. Lock and discard unsaved edits?"))return;
+  }
+  clearJudgeSession();
+  rScore();
+  toast("Scoring sheet locked");
 }
 let badgeTapState={gid:"",count:0,at:0};
 function secretUnlockTap(gid){
+  if(!getUnlockedJudge()){toast("Unlock your judge sheet first");rScore();return;}
   const now=Date.now();
   if(badgeTapState.gid===gid&&(now-badgeTapState.at)<=450){
     badgeTapState.count++;
@@ -556,17 +660,20 @@ function secretUnlockTap(gid){
   }
 }
 function editEv(gid){
+  if(!getUnlockedJudge()){toast("Unlock your judge sheet first");rScore();return;}
   const g=S.groups.find(x=>x.id===gid), orig=ev(gid,judge);
   editDrafts[gid+":"+judge]={...orig,scores:{...(orig.scores||{})}};
   rScore();
   toast("Editing "+(g?g.name:gid)+" — click Save & Update when done");
 }
 function cancelEditEv(gid){
+  if(!getUnlockedJudge()){toast("Unlock your judge sheet first");rScore();return;}
   delete editDrafts[gid+":"+judge];
   rScore();
   toast("Edit cancelled");
 }
 function setScore(gid,k,el,max){
+  if(!getUnlockedJudge()){toast("Unlock your judge sheet first");rScore();return;}
   let v=el.value===""?"":num(el.value);
   if(v!==""&&(v<0||v>max)){toast("Max for this criterion is "+max);v=Math.min(max,Math.max(0,v));el.value=v}
   if(isEditing(gid,judge)){
@@ -577,6 +684,7 @@ function setScore(gid,k,el,max){
   const e=ev(gid,judge);e.scores[k]=v;e.submitted=false;e.updatedAt=Math.max(Date.now(),(Number(e.updatedAt)||0)+1);save();refresh(gid);
 }
 function setF(gid,k,v){
+  if(!getUnlockedJudge()){toast("Unlock your judge sheet first");rScore();return;}
   if(isEditing(gid,judge)){
     editDrafts[gid+":"+judge][k]=v;
     refresh(gid);
@@ -585,6 +693,7 @@ function setF(gid,k,v){
   const e=ev(gid,judge);e[k]=v;e.submitted=false;e.updatedAt=Math.max(Date.now(),(Number(e.updatedAt)||0)+1);save();refresh(gid);
 }
 function submitEv(gid){
+  if(!getUnlockedJudge()){toast("Unlock your judge sheet first");rScore();return;}
   const k=gid+":"+judge, src=activeEv(gid,judge), orig=ev(gid,judge), g=S.groups.find(x=>x.id===gid);
   if(CRITERIA.some(c=>src.scores[c.k]===undefined||src.scores[c.k]==="")){toast("Please fill in all 8 criteria first");return}
   const nowTs=Math.max(Date.now(),(Number(orig.updatedAt)||0)+1);
@@ -600,6 +709,18 @@ function submitEv(gid){
 }
 
 function rResults(){
+  if(!hrUnlocked){
+    $("#main").innerHTML=`<div class="panel" style="max-width:420px;margin:20px auto">
+      <h1 style="margin-top:0">🔒 Results &amp; Official Ranking Locked</h1>
+      <p class="mu">Enter the Organizer / HR password to view live rankings, tally breakdown, and download CSV results.</p>
+      <label><b>HR / Organizer Password</b></label>
+      <input id="resultsPin" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter password" style="width:100%;margin-top:6px" onkeydown="if(event.key==='Enter')unlockOrganizer('results')">
+      <div id="resultsPinErr" style="color:var(--red);font-size:12.5px;font-weight:600;margin-top:6px;min-height:18px"></div>
+      <div class="row"><button class="p" onclick="unlockOrganizer('results')">Unlock Results</button></div>
+    </div>`;
+    setTimeout(()=>{const el=$("#resultsPin");if(el)el.focus();},30);
+    return;
+  }
   const R=ranking();
   const tie=R.some((r,i)=>i&&r.n&&R[i-1].n&&Math.abs(r.avg-R[i-1].avg)<1e-9);
   const topGroup=R.find(r=>r.n>0);
@@ -619,7 +740,10 @@ function rResults(){
     </div>`;
   }
 
-  $("#main").innerHTML=`<h1>🏆 Results &amp; Official Ranking</h1><p class="mu">Live aggregate of submitted final scores across all judges. Unsubmitted drafts are excluded.</p>
+  $("#main").innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+    <div><h1>🏆 Results &amp; Official Ranking</h1><p class="mu" style="margin-top:0">Live aggregate of submitted final scores across all judges. Unsubmitted drafts are excluded.</p></div>
+    <button class="s" onclick="lockHR()">🔒 Lock Results / HR</button>
+  </div>
   ${topBanner}
   <div class="panel"><div class="wrap"><table style="min-width:640px"><thead><tr><th>Rank</th><th>Group</th><th>Judges Submitted</th><th>Average Final Score</th><th>Avg Theme</th><th>Avg Performance</th><th>Flags (Safety / Attire)</th></tr></thead><tbody>
   ${R.map((r,i)=>{
@@ -642,6 +766,7 @@ function rResults(){
   <div class="row"><button class="p" onclick="exportCSV()">Download Results (CSV / Excel)</button><button class="s" onclick="window.print()">Print Official Results</button></div></div>`;
 }
 function exportCSV(){
+  if(!hrUnlocked){toast("Unlock Results / HR first");return;}
   const q=v=>'"'+String(v??"").replace(/"/g,'""')+'"';
   const R=ranking();
   let out=[["Rank","Group","Judges Submitted","Average Final Score","Avg Theme","Avg Performance","HR Late Deduction","HR Verified"].map(q).join(",")];
@@ -678,26 +803,145 @@ function rHR(){
     <label><input type="checkbox" ${g.late?"checked":""} ${g.verified?"disabled":""} onchange="grp('${g.id}','late',this.checked)"> Late music and/or backdrop (−2 points)</label>
     <span class="tag ${g.verified?"sub":""}">${g.verified?"Verified &amp; locked":"Not verified"}</span>
     ${g.verified?`<button class="s" onclick="grp('${g.id}','verified',false)">Unlock</button>`:`<button class="p" onclick="grp('${g.id}','verified',true)">Verify &amp; Lock</button>`}</div>`).join("")}
-  <h2>Judges List</h2><p class="mu">One name per line. Saved names will appear in the Judges dropdown.</p>
-  <textarea id="jl" style="min-height:110px">${S.judges.map(j=>esc(j.name)).join("\n")}</textarea>
-  <div class="row"><button class="p" onclick="saveJudges()">Save Judges</button></div>
+  <h2>Judges &amp; Personal Passcodes</h2>
+  <p class="mu">Each judge needs their personal passcode to open only their own scoring sheet. Default passcodes start at 1001, 1002, etc. Click <b>Save Judges &amp; Passcodes</b> to sync live across devices.</p>
+  <div id="judgesEditor">${S.judges.map((j,i)=>judgeEditorRowHTML(j,i)).join("")}</div>
+  <div class="row">
+    <button type="button" class="s" onclick="addJudgeRow()">+ Add Judge</button>
+    <button type="button" class="s" onclick="randomizeAllJudgePins()">🎲 Randomize All Passcodes</button>
+    <button type="button" class="s" onclick="copyJudgePasscodes()">📋 Copy Passcodes</button>
+    <button type="button" class="p" onclick="saveJudges()">Save Judges &amp; Passcodes</button>
+  </div>
   <h2>Backup &amp; Reset</h2><p class="mu">You can backup data as JSON file or restore from a previous save.</p>
   <div class="row"><button class="s" onclick="dl('MHC_backup.json',JSON.stringify(S),'application/json')">Download Backup (.json)</button>
   <label class="s" style="padding:8px 14px;border:1px solid var(--g);border-radius:6px;cursor:pointer;font-weight:600;color:var(--g)">Restore Backup<input type="file" accept=".json" hidden onchange="restore(this.files[0])"></label>
   <button class="s" style="color:var(--red);border-color:var(--red)" onclick="resetAll()">Reset All Data</button></div></div>`;
 }
+function judgeEditorRowHTML(j,i){
+  return `<div class="hg j-row" data-jid="${esc(j.id||"")}">
+    <span class="judge-idx">#${i+1}</span>
+    <input type="text" class="j-name" value="${esc(j.name||"")}" placeholder="Judge Name">
+    <label style="display:flex;align-items:center;gap:6px"><b>Passcode:</b> <input type="text" class="j-pin judge-pin-input" value="${esc(j.passcode||"")}" maxlength="12" autocomplete="off" placeholder="Passcode"></label>
+    <button type="button" class="s" title="Generate random 4-digit passcode" onclick="genRowPin(this)">🎲</button>
+    <button type="button" class="s" style="color:var(--red);border-color:#e8b4b4" title="Remove judge" onclick="removeJudgeRow(this)">✕</button>
+  </div>`;
+}
+function renumberJudgeRows(){
+  document.querySelectorAll("#judgesEditor .j-row").forEach((row,i)=>{
+    const idx=row.querySelector(".judge-idx");
+    if(idx)idx.textContent="#"+(i+1);
+  });
+}
+function makeUniquePin(usedSet){
+  for(let tries=0;tries<200;tries++){
+    const p=String(Math.floor(1000+Math.random()*9000));
+    if(p!==EDIT_PIN&&!usedSet.has(p)){
+      usedSet.add(p);
+      return p;
+    }
+  }
+  return String(Math.floor(1000+Math.random()*9000));
+}
+function getEditorPinsSet(excludeRow){
+  const set=new Set();
+  document.querySelectorAll("#judgesEditor .j-row").forEach(row=>{
+    if(row===excludeRow)return;
+    const val=(row.querySelector(".j-pin")?.value||"").trim();
+    if(val)set.add(val);
+  });
+  return set;
+}
+function genRowPin(btn){
+  const row=btn.closest(".j-row");
+  if(!row)return;
+  const used=getEditorPinsSet(row);
+  const pinEl=row.querySelector(".j-pin");
+  if(pinEl)pinEl.value=makeUniquePin(used);
+}
+function addJudgeRow(){
+  const ed=$("#judgesEditor");
+  if(!ed)return;
+  const count=ed.querySelectorAll(".j-row").length;
+  const used=getEditorPinsSet(null);
+  const newJ={id:"",name:"Judge "+(count+1),passcode:makeUniquePin(used)};
+  ed.insertAdjacentHTML("beforeend",judgeEditorRowHTML(newJ,count));
+  const rows=ed.querySelectorAll(".j-row");
+  const last=rows[rows.length-1];
+  const nameInp=last?.querySelector(".j-name");
+  if(nameInp){nameInp.focus();nameInp.select();}
+}
+function removeJudgeRow(btn){
+  const ed=$("#judgesEditor");
+  const row=btn.closest(".j-row");
+  if(!ed||!row)return;
+  const rows=ed.querySelectorAll(".j-row");
+  if(rows.length<=1){toast("At least one judge is required");return;}
+  const jid=row.dataset.jid||"";
+  const hasScores=jid&&Object.entries(S.evals||{}).some(([k,v])=>k.endsWith(":"+jid)&&v&&v.submitted);
+  if(hasScores&&!confirm("This judge already has submitted scores. Remove this judge anyway?"))return;
+  row.remove();
+  renumberJudgeRows();
+}
+function randomizeAllJudgePins(){
+  const rows=document.querySelectorAll("#judgesEditor .j-row");
+  const used=new Set();
+  rows.forEach(row=>{
+    const pinEl=row.querySelector(".j-pin");
+    if(pinEl)pinEl.value=makeUniquePin(used);
+  });
+  toast("Generated new passcodes — click Save Judges & Passcodes to apply");
+}
+function copyJudgePasscodes(){
+  const lines=Array.from(document.querySelectorAll("#judgesEditor .j-row")).map((row,i)=>{
+    const name=(row.querySelector(".j-name")?.value||"").trim()||("Judge "+(i+1));
+    const pin=(row.querySelector(".j-pin")?.value||"").trim();
+    return `${name} — Passcode: ${pin}`;
+  });
+  const txt=lines.join("\n");
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(()=>toast("Judge passcodes copied to clipboard")).catch(()=>fallbackCopy(txt));
+  }else{
+    fallbackCopy(txt);
+  }
+}
+function fallbackCopy(txt){
+  const ta=document.createElement("textarea");
+  ta.value=txt;ta.style.position="fixed";ta.style.opacity="0";
+  document.body.appendChild(ta);ta.select();
+  try{document.execCommand("copy");toast("Judge passcodes copied to clipboard");}
+  catch(e){toast("Copy failed — please copy manually");}
+  ta.remove();
+}
 function grp(id,k,v){if(!hrUnlocked){toast("Unlock HR Setup first");return;}S.groups.find(g=>g.id===id)[k]=v;S.groupsUpdatedAt=Math.max(Date.now(),(Number(S.groupsUpdatedAt)||0)+1);save();rHR();toast("Saved")}
 function saveJudges(){
   if(!hrUnlocked){toast("Unlock HR Setup first");return;}
-  const names=$("#jl").value.split("\n").map(s=>s.trim()).filter(Boolean);
-  const old=S.judges;
-  S.judges=names.map((n,i)=>({id:old[i]?.id||"j"+uid(),name:n}));
-  if(!S.judges.some(j=>j.id===judge))judge=S.judges[0]?.id||"";
+  const rows=Array.from(document.querySelectorAll("#judgesEditor .j-row"));
+  if(!rows.length){toast("At least one judge is required");return;}
+  const nextJudges=[];
+  const seenPins=new Set();
+  let hasDupPin=false;
+  for(let i=0;i<rows.length;i++){
+    const row=rows[i];
+    const nameEl=row.querySelector(".j-name");
+    const pinEl=row.querySelector(".j-pin");
+    const name=(nameEl?.value||"").trim();
+    const passcode=(pinEl?.value||"").trim();
+    if(!name){toast("Enter a name for Judge #"+(i+1));if(nameEl)nameEl.focus();return;}
+    if(!passcode){toast("Enter a passcode for "+name);if(pinEl)pinEl.focus();return;}
+    if(seenPins.has(passcode))hasDupPin=true;
+    seenPins.add(passcode);
+    const id=(row.dataset.jid&&row.dataset.jid.trim())?row.dataset.jid.trim():("j"+uid());
+    nextJudges.push({id,name,passcode});
+  }
+  if(hasDupPin&&!confirm("Warning: Some judges share the same passcode. Save anyway?"))return;
+  S.judges=nextJudges;
+  getUnlockedJudge();
+  if(!S.judges.some(j=>j.id===selectedLoginJudgeId))selectedLoginJudgeId=S.judges[0]?.id||"";
   S.judgesUpdatedAt=Math.max(Date.now(),(Number(S.judgesUpdatedAt)||0)+1);
   try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
   clearTimeout(syncTimer);
   pushSync({replaceJudges:true});
-  rHR();toast("Judges saved");
+  rHR();toast("Judges & passcodes saved");
 }
 const SUPABASE_URL="https://uvougzutueydhvahhnlk.supabase.co";
 const SUPABASE_KEY="sb_publishable_6fi8_CKmDkkxv-LkFMCJHg_5qyRIAEu";
@@ -724,7 +968,7 @@ function mergeCloudState(baseRaw, incomingRaw, opts){
   const base=(baseRaw&&typeof baseRaw==="object")?{
     ...bBase,...baseRaw,
     groups:Array.isArray(baseRaw.groups)&&baseRaw.groups.length?baseRaw.groups:bBase.groups,
-    judges:Array.isArray(baseRaw.judges)&&baseRaw.judges.length?baseRaw.judges:bBase.judges,
+    judges:normalizeJudges(baseRaw.judges),
     evals:cleanEvalsMap(baseRaw.evals),
     resetAt:Number(baseRaw.resetAt)||0,
     groupsUpdatedAt:Number(baseRaw.groupsUpdatedAt)||0,
@@ -739,7 +983,7 @@ function mergeCloudState(baseRaw, incomingRaw, opts){
   if((opts&&opts.forceReplace===true)||inResetAt>baseResetAt){
     return{
       groups:Array.isArray(inc.groups)&&inc.groups.length?inc.groups:bBase.groups,
-      judges:Array.isArray(inc.judges)&&inc.judges.length?inc.judges:bBase.judges,
+      judges:normalizeJudges(inc.judges),
       evals:cleanEvalsMap(inc.evals),
       resetAt:inResetAt,
       groupsUpdatedAt:Number(inc.groupsUpdatedAt)||inResetAt,
@@ -767,13 +1011,18 @@ function mergeCloudState(baseRaw, incomingRaw, opts){
   const inJudgesAt=Number(inc.judgesUpdatedAt)||0;
   if(Array.isArray(inc.judges)&&inc.judges.length){
     if((opts&&opts.replaceJudges===true)||inJudgesAt>base.judgesUpdatedAt){
-      judges=inc.judges;
+      judges=normalizeJudges(inc.judges);
       judgesUpdatedAt=Math.max(inJudgesAt,base.judgesUpdatedAt);
     }else if(inJudgesAt===base.judgesUpdatedAt){
       const jm=new Map();
-      base.judges.forEach(j=>jm.set(j.id,j));
-      inc.judges.forEach(j=>{const ex=jm.get(j.id);jm.set(j.id,ex?{...ex,...j}:j);});
-      judges=Array.from(jm.values());
+      normalizeJudges(base.judges).forEach(j=>jm.set(j.id,j));
+      inc.judges.forEach(j=>{
+        if(!j||!j.id)return;
+        const ex=jm.get(j.id);
+        const rawPin=(j.passcode!==undefined&&j.passcode!==null)?String(j.passcode).trim():"";
+        jm.set(j.id,ex?{...ex,...j,passcode:rawPin||ex.passcode}:j);
+      });
+      judges=normalizeJudges(Array.from(jm.values()));
     }
   }
 
@@ -813,6 +1062,8 @@ function absorbRemoteChanges(serverData){
   const selStart=activeEl&&typeof activeEl.selectionStart==="number"?activeEl.selectionStart:null;
   const selEnd=activeEl&&typeof activeEl.selectionEnd==="number"?activeEl.selectionEnd:null;
   let changed=false;
+  let judgesChanged=false;
+  const hadUnlocked=!!getUnlockedJudge();
   if(serverData.evals&&typeof serverData.evals==="object"){
     for(const [k,rawEv] of Object.entries(serverData.evals)){
       if(!rawEv||typeof rawEv!=="object")continue;
@@ -843,26 +1094,44 @@ function absorbRemoteChanges(serverData){
   }
   const srvJAt=Number(serverData.judgesUpdatedAt)||0;
   const locJAt=Number(S.judgesUpdatedAt)||0;
-  if(serverData.judges&&srvJAt>=locJAt&&JSON.stringify(serverData.judges)!==JSON.stringify(S.judges)){
+  const normSrvJudges=Array.isArray(serverData.judges)?normalizeJudges(serverData.judges):null;
+  if(normSrvJudges&&srvJAt>=locJAt&&JSON.stringify(normSrvJudges)!==JSON.stringify(normalizeJudges(S.judges))){
     if(page!=="hr"||!hrUnlocked){
-      S.judges=serverData.judges;
+      S.judges=normSrvJudges;
       S.judgesUpdatedAt=srvJAt;
-      if(!S.judges.some(j=>j.id===judge))judge=S.judges[0]?.id||"";
+      if(!S.judges.some(j=>j.id===selectedLoginJudgeId))selectedLoginJudgeId=S.judges[0]?.id||"";
+      if(hadUnlocked&&!getUnlockedJudge()){
+        toast("Judge passcode updated — please sign in again");
+      }
       changed=true;
+      judgesChanged=true;
     }
   }
   if(changed){
     try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
     if(page==="results"){
-      rResults();
-    }else if(page==="score"&&Object.keys(editDrafts).length===0){
-      rScore();
-      if(activeGid&&activeField){
-        const nextEl=$("#main [data-gid=\""+activeGid+"\"][data-field=\""+activeField+"\"]");
-        if(nextEl&&!nextEl.disabled){
-          nextEl.focus();
-          if(selStart!==null&&selEnd!==null){
-            try{nextEl.setSelectionRange(selStart,selEnd)}catch(e){}
+      if(hrUnlocked)rResults();
+    }else if(page==="score"){
+      const activeJ=getUnlockedJudge();
+      if(!activeJ){
+        if(judgesChanged){
+          const pinFocused=activeEl&&activeEl.id==="judgePin";
+          const selEl=$("#judgeLoginSel");
+          if(pinFocused&&selEl){
+            selEl.innerHTML=S.judges.map(j=>`<option value="${esc(j.id)}" ${j.id===selectedLoginJudgeId?"selected":""}>${esc(j.name)}</option>`).join("");
+          }else{
+            rScore();
+          }
+        }
+      }else if(Object.keys(editDrafts).length===0){
+        rScore();
+        if(activeGid&&activeField){
+          const nextEl=$("#main [data-gid=\""+activeGid+"\"][data-field=\""+activeField+"\"]");
+          if(nextEl&&!nextEl.disabled){
+            nextEl.focus();
+            if(selStart!==null&&selEnd!==null){
+              try{nextEl.setSelectionRange(selStart,selEnd)}catch(e){}
+            }
           }
         }
       }
@@ -901,8 +1170,9 @@ async function sendServerReset(stateObj){
       if(res.ok){
         const json=await res.json();
         if(json&&json.data){
-          S={...fresh(),...json.data,resetAt:Number(json.data.resetAt)||resetPayload.resetAt};
-          if(!S.judges.some(j=>j.id===judge))judge=S.judges[0]?.id||"";
+          S={...fresh(),...json.data,judges:normalizeJudges(json.data.judges),resetAt:Number(json.data.resetAt)||resetPayload.resetAt};
+          clearJudgeSession();
+          selectedLoginJudgeId=S.judges[0]?.id||"";
           try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
         }
         apiOk=true;
@@ -918,16 +1188,17 @@ async function sendServerReset(stateObj){
   return false;
 }
 function applyServerReset(serverData){
-  editDrafts={};
+  clearJudgeSession();
   S={
     ...fresh(),
     ...serverData,
+    judges:normalizeJudges(serverData.judges),
     evals:cleanEvalsMap(serverData.evals),
     resetAt:Number(serverData.resetAt)||0,
     groupsUpdatedAt:Number(serverData.groupsUpdatedAt)||0,
     judgesUpdatedAt:Number(serverData.judgesUpdatedAt)||0
   };
-  if(!S.judges.some(j=>j.id===judge))judge=S.judges[0]?.id||"";
+  selectedLoginJudgeId=S.judges[0]?.id||"";
   setPendingReset(false);
   try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
   render();
@@ -939,13 +1210,14 @@ function restore(file){
     const d=JSON.parse(r.result);
     if(!d.groups||!d.judges||!d.evals)throw 0;
     const nextResetAt=Math.max(Date.now(),(Number(S.resetAt)||0)+1);
+    d.judges=normalizeJudges(d.judges);
     d.evals=cleanEvalsMap(d.evals);
     d.resetAt=nextResetAt;
     d.groupsUpdatedAt=nextResetAt;
     d.judgesUpdatedAt=nextResetAt;
     clearTimeout(syncTimer);
-    editDrafts={};
-    S=d;judge=S.judges[0]?.id||"";
+    clearJudgeSession();
+    S=d;selectedLoginJudgeId=S.judges[0]?.id||"";
     setPendingReset(true);
     try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
     render();
@@ -959,13 +1231,13 @@ async function resetAll(){
   if(!hrUnlocked){toast("Unlock HR Setup first");return;}
   if(!confirm("Delete ALL groups, judges, and scores across ALL devices? This cannot be undone."))return;
   clearTimeout(syncTimer);
-  editDrafts={};
+  clearJudgeSession();
   const nextResetAt=Math.max(Date.now(),(Number(S.resetAt)||0)+1);
   S=fresh();
   S.resetAt=nextResetAt;
   S.groupsUpdatedAt=nextResetAt;
   S.judgesUpdatedAt=nextResetAt;
-  judge=S.judges[0]?.id||"";
+  selectedLoginJudgeId=S.judges[0]?.id||"";
   setPendingReset(true);
   try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
   render();
